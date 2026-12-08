@@ -10,18 +10,18 @@ logging:
     level: INFO
 
 db_meta:
-  host: localhost
-  port: 3306
-  user: didilili
-  password: dili123
-  database: meta
+  host: ${oc.env:DB_META_HOST,localhost}
+  port: ${oc.env:DB_META_PORT,3306}
+  user: ${oc.env:DB_META_USER,didilili}
+  password: ${oc.env:DB_META_PASSWORD,dili123}
+  database: ${oc.env:DB_META_DATABASE,meta}
 
 db_dw:
-  host: localhost
-  port: 3306
-  user: didilili
-  password: dili123
-  database: dw
+  host: ${oc.env:DB_DW_HOST,localhost}
+  port: ${oc.env:DB_DW_PORT,3306}
+  user: ${oc.env:DB_DW_USER,dw_readonly}
+  password: ${oc.env:DB_DW_PASSWORD,dw_ro_123}
+  database: ${oc.env:DB_DW_DATABASE,dw}
 
 qdrant:
   host: localhost
@@ -42,3 +42,14 @@ llm:
   model_name: Pro/zai-org/GLM-5.1
   api_key: ${oc.env:LLM_API_KEY}
   base_url: https://api.siliconflow.cn/v1
+
+sql_security:
+  max_limit: 1000
+  max_offset: 10000
+  execution_timeout_ms: 10000
+  max_explain_rows: 100000
+  max_explain_join_rows: 1000000
+  full_scan_row_threshold: 50000
+  max_sql_retries: 2
+  enforce_table_whitelist: true
+  allowed_tables: []

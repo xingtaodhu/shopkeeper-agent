@@ -6,7 +6,7 @@
 就可以按属性方式读取日志 MySQL Qdrant Embedding Elasticsearch 和 LLM 配置
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -88,6 +88,21 @@ class LLMConfig:
 
 
 @dataclass
+class SQLSecurityConfig:
+    """SQL 安全护栏与防打爆配置"""
+
+    max_limit: int = 1000
+    max_offset: int = 10000
+    execution_timeout_ms: int = 10000
+    max_explain_rows: int = 100000
+    max_explain_join_rows: int = 1000000
+    full_scan_row_threshold: int = 50000
+    max_sql_retries: int = 2
+    enforce_table_whitelist: bool = True
+    allowed_tables: list[str] = field(default_factory=list)
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -98,6 +113,7 @@ class AppConfig:
     embedding: EmbeddingConfig
     es: ESConfig
     llm: LLMConfig
+    sql_security: SQLSecurityConfig = field(default_factory=SQLSecurityConfig)
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml
