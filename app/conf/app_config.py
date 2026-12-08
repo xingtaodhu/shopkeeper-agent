@@ -64,9 +64,9 @@ class QdrantConfig:
 class EmbeddingConfig:
     """Embedding 服务配置"""
 
-    host: str
-    port: int
     model: str
+    api_key: str
+    base_url: str
 
 
 @dataclass

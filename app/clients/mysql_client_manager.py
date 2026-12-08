@@ -59,6 +59,8 @@ class MySQLClientManager:
             self._get_url(),
             pool_size=10,
             pool_pre_ping=True,
+            # 定期主动回收空闲连接，避免超过 MySQL wait_timeout 后 asyncmy 复用已关闭的 TCPTransport 报 RuntimeError
+            pool_recycle=1800,
             connect_args=connect_args,
         )
         # 基于 Engine 创建 Session 工厂，后面真正查库时再拿 session
