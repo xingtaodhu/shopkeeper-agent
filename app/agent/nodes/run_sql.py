@@ -9,6 +9,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.state import DataAgentState
+from app.conf.app_config import app_config
 from app.core.log import logger
 
 
@@ -25,7 +26,12 @@ async def run_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
         dw_mysql_repository = runtime.context["dw_mysql_repository"]
 
         # 真实数据库访问统一封装在仓储层，节点只负责从状态取 SQL 并触发执行
-        result = await dw_mysql_repository.run(sql)
+        allowed_tables = None
+        if app_config.sql_security.enforce_table_whitelist:
+            table_infos = state.get("table_infos") or []
+            allowed_tables = {t["name"] for t in table_infos if t.get("name")}
+
+        result = await dw_mysql_repository.run(sql, allowed_tables=allowed_tables)
         logger.info(f"SQL执行结果：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
         writer({"type": "result", "data": result})

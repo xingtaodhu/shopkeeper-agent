@@ -13,6 +13,8 @@ from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.state import DataAgentState
+from app.core.log import logger
+from app.core.sql_security import SQLGuardError
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
@@ -64,7 +66,15 @@ class QueryService:
                 # SSE 要求每条消息以 data: 开头，并以两个换行符结束
                 # ensure_ascii=False 保留中文进度文案，default=str 兜底处理日期等非 JSON 类型
                 yield f"data: {json.dumps(chunk, ensure_ascii=False, default=str)}\n\n"
-        except Exception as e:
-            # 流式接口已经开始返回后不能再改 HTTP 状态码，因此把异常也包装成一条 SSE 消息
-            error = {"type": "error", "message": str(e)}
+        except SQLGuardError as e:
+            logger.warning(f"查询被 SQL 安全策略拦截：{e.detail}")
+            error = {"type": "error", "message": e.user_message}
+            yield f"data: {json.dumps(error, ensure_ascii=False, default=str)}\n\n"
+        except Exception:
+            # 流式接口已经开始返回后不能再改 HTTP 状态码，因此把异常包装成脱敏后的 SSE 消息
+            logger.exception("问数查询执行异常")
+            error = {
+                "type": "error",
+                "message": "查询执行失败，请稍后重试或调整问题表述",
+            }
             yield f"data: {json.dumps(error, ensure_ascii=False, default=str)}\n\n"

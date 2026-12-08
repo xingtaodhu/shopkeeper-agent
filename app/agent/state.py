@@ -76,4 +76,5 @@ class DataAgentState(TypedDict):
 
     sql: str  # 生成或校正后的SQL
 
-    error: str  # 校验SQL时出现的错误信息
+    error: str | None  # 校验SQL时出现的错误信息
+    retry_count: int  # SQL 校验失败后的已重试次数

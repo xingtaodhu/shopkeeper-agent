@@ -7,19 +7,50 @@
 SQL 生成闭环中的数据库环境读取 SQL 校验和最终查询执行也集中放在这里
 """
 
+import asyncio
+
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.conf.app_config import app_config
+from app.core.sql_security import (
+    SQLRiskError,
+    SQLSecurityError,
+    SQLSecurityGuard,
+    analyze_explain_plan,
+    validate_mysql_identifier,
+)
+
+
+def _is_mysql_timeout_error(exc: OperationalError) -> bool:
+    """判断是否为 MySQL max_execution_time 超时错误（错误码 3024 / 1969）"""
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ())
+    if args and isinstance(args[0], int) and args[0] in {3024, 1969}:
+        return True
+    msg = str(exc).lower()
+    return "maximum statement execution time exceeded" in msg
 
 
 class DWMySQLRepository:
-    """负责查询数仓真实表结构和字段样例值"""
+    """负责查询数仓真实表结构、字段样例值及安全执行只读 SQL"""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        sql_guard: SQLSecurityGuard | None = None,
+    ):
         self.session = session
+        self.sql_guard = sql_guard or SQLSecurityGuard(
+            app_config.sql_security,
+            allowed_database=app_config.db_dw.database,
+        )
 
     async def get_column_types(self, table_name: str) -> dict[str, str]:
         """查询整张表的字段类型，作为 ColumnInfo.type 的真实来源"""
-        sql = f"show columns from {table_name}"
+        safe_table = validate_mysql_identifier(table_name)
+        sql = f"SHOW COLUMNS FROM `{safe_table}`"
         result = await self.session.execute(text(sql))
         result_dict = result.mappings().fetchall()
         return {row["Field"]: row["Type"] for row in result_dict}
@@ -28,13 +59,19 @@ class DWMySQLRepository:
         self, table_name: str, column_name: str, limit: int = 10
     ) -> list:
         """抽样查询字段示例值，供元数据入库和后续检索链路复用"""
-        sql = f"select distinct {column_name} from {table_name} limit {limit}"
-        result = await self.session.execute(text(sql))
+        safe_table = validate_mysql_identifier(table_name)
+        safe_column = validate_mysql_identifier(column_name)
+        if not isinstance(limit, int) or limit <= 0:
+            raise SQLSecurityError(
+                "采样行数上限必须为正整数",
+                detail=f"非法 limit 参数: {limit!r}",
+            )
+        sql = f"SELECT DISTINCT `{safe_column}` FROM `{safe_table}` LIMIT :limit"
+        result = await self.session.execute(text(sql), {"limit": limit})
         return [row[0] for row in result.fetchall()]
 
     async def get_db_info(self):
         """读取当前数仓数据库的方言和版本，供 SQL 生成提示词使用"""
-
         sql = "select version()"
         result = await self.session.execute(text(sql))
         version = result.scalar()
@@ -43,12 +80,61 @@ class DWMySQLRepository:
         dialect = self.session.bind.dialect.name
         return {"dialect": dialect, "version": version}
 
-    async def validate(self, sql: str):
-        """用 EXPLAIN 让数据库提前解析 SQL，发现语法 表名 字段名等错误"""
-        sql = f"explain {sql}"
-        await self.session.execute(text(sql))
+    async def validate(self, sql: str, allowed_tables: set[str] | None = None) -> str:
+        """先做 AST 安全校验与 LIMIT 改写，再用 EXPLAIN 解析并评估执行计划风险"""
+        validated = self.sql_guard.validate_and_rewrite(
+            sql, allowed_tables=allowed_tables
+        )
+        timeout_sec = self.sql_guard.config.execution_timeout_ms / 1000 + 2.0
 
-    async def run(self, sql: str) -> list[dict]:
-        """执行最终 SQL，并把 SQLAlchemy 行对象转换成前端更易消费的字典列表"""
-        result = await self.session.execute(text(sql))
-        return [dict(row) for row in result.mappings().fetchall()]
+        try:
+            result = await asyncio.wait_for(
+                self.session.execute(text(f"EXPLAIN {validated.safe_sql}")),
+                timeout=timeout_sec,
+            )
+        except asyncio.TimeoutError as exc:
+            await self.session.rollback()
+            raise SQLRiskError(
+                "SQL 执行计划分析超时，请简化查询条件",
+                detail=f"EXPLAIN 超时（>{timeout_sec}s）",
+            ) from exc
+
+        explain_rows = [dict(row) for row in result.mappings().fetchall()]
+        analyze_explain_plan(explain_rows, self.sql_guard.config)
+        return validated.safe_sql
+
+    async def run(self, sql: str, allowed_tables: set[str] | None = None) -> list[dict]:
+        """纵深防御：执行前再次校验并改写 LIMIT，设置服务端超时并使用 fetchmany 限制行数"""
+        validated = self.sql_guard.validate_and_rewrite(
+            sql, allowed_tables=allowed_tables
+        )
+        timeout_ms = self.sql_guard.config.execution_timeout_ms
+        timeout_sec = timeout_ms / 1000 + 2.0
+
+        await self.session.execute(
+            text("SET SESSION max_execution_time = :timeout_ms"),
+            {"timeout_ms": timeout_ms},
+        )
+
+        try:
+            result = await asyncio.wait_for(
+                self.session.execute(text(validated.safe_sql)),
+                timeout=timeout_sec,
+            )
+        except asyncio.TimeoutError as exc:
+            await self.session.rollback()
+            raise SQLRiskError(
+                "SQL 查询执行超时，请缩小查询范围或增加筛选条件",
+                detail=f"查询在 {timeout_sec}s 内未完成",
+            ) from exc
+        except OperationalError as exc:
+            if _is_mysql_timeout_error(exc):
+                await self.session.rollback()
+                raise SQLRiskError(
+                    "SQL 查询执行超时，请缩小查询范围或增加筛选条件",
+                    detail=f"MySQL max_execution_time ({timeout_ms}ms) 超时: {exc}",
+                ) from exc
+            raise
+
+        rows = result.mappings().fetchmany(self.sql_guard.config.max_limit)
+        return [dict(row) for row in rows]
