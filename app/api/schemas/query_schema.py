@@ -5,11 +5,24 @@
 字段校验和 OpenAPI 文档生成交给 Pydantic 与 FastAPI 完成。
 """
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 
 class QuerySchema(BaseModel):
-    """`/api/query` 请求体，承载用户输入的自然语言问题"""
+    """`/api/query` 请求体，承载用户输入的自然语言问题或澄清回复"""
 
-    # 前端请求体中的 query 字段，例如 {"query": "统计华北地区销售额"}
     query: str
+    thread_id: str | None = None
+    is_clarification_reply: bool = False
+
+
+class FeedbackSchema(BaseModel):
+    """`/api/feedback` 请求体，承载用户对单次问数回答的 👍/👎 反馈"""
+
+    trace_id: str = Field(min_length=1)
+    score: Literal[0, 1]
+    comment: str | None = Field(default=None, max_length=500)
+    thread_id: str | None = None
+    request_id: str | None = None

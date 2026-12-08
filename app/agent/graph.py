@@ -12,17 +12,22 @@ import asyncio
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 
+from app.agent.checkpointer import create_checkpointer
 from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import add_extra_context
+from app.agent.nodes.check_data_sufficiency import check_data_sufficiency
+from app.agent.nodes.clarify_intent import clarify_intent
 from app.agent.nodes.correct_sql import correct_sql
 from app.agent.nodes.extract_keywords import extract_keywords
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
+from app.agent.nodes.handle_direct_response import handle_answer, handle_reject
 from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
+from app.agent.nodes.recognize_intent import recognize_intent
 from app.agent.nodes.run_sql import run_sql
 from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState
@@ -39,57 +44,108 @@ from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepositor
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
-# StateGraph 声明整张图使用的状态结构和运行时上下文结构
-graph_builder = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
-# 注册节点：每个节点负责问数链路中的一个清晰步骤
-graph_builder.add_node("extract_keywords", extract_keywords)
-graph_builder.add_node("recall_column", recall_column)
-graph_builder.add_node("recall_value", recall_value)
-graph_builder.add_node("recall_metric", recall_metric)
-graph_builder.add_node("merge_retrieved_info", merge_retrieved_info)
-graph_builder.add_node("filter_metric", filter_metric)
-graph_builder.add_node("filter_table", filter_table)
-graph_builder.add_node("add_extra_context", add_extra_context)
-graph_builder.add_node("generate_sql", generate_sql)
-graph_builder.add_node("validate_sql", validate_sql)
-graph_builder.add_node("correct_sql", correct_sql)
-graph_builder.add_node("run_sql", run_sql)
+def _route_after_intent(state: DataAgentState) -> str:
+    intent = state.get("intent", "data_query")
+    if intent == "clarify":
+        return "clarify_intent"
+    if intent == "chat_or_help":
+        return "handle_answer"
+    if intent == "out_of_scope":
+        return "handle_reject"
+    return "extract_keywords"
 
-# 从用户问题开始，先抽取关键词作为后续检索的基础
-graph_builder.add_edge(START, "extract_keywords")
 
-# 关键词抽取后并行进入三类召回，分别面向字段 字段值和业务指标
-graph_builder.add_edge("extract_keywords", "recall_column")
-graph_builder.add_edge("extract_keywords", "recall_value")
-graph_builder.add_edge("extract_keywords", "recall_metric")
+def _route_after_sufficiency(state: DataAgentState) -> str:
+    if state.get("data_sufficient", True):
+        return "add_extra_context"
+    if state.get("clarification_source") == "data_sufficiency" and state.get(
+        "clarification_question"
+    ):
+        return "clarify_intent"
+    return "handle_reject"
 
-# 三路召回都完成后，再进入统一的信息合并节点
-graph_builder.add_edge("recall_column", "merge_retrieved_info")
-graph_builder.add_edge("recall_value", "merge_retrieved_info")
-graph_builder.add_edge("recall_metric", "merge_retrieved_info")
 
-# 合并后的候选信息继续拆成表过滤和指标过滤两条线
-graph_builder.add_edge("merge_retrieved_info", "filter_table")
-graph_builder.add_edge("merge_retrieved_info", "filter_metric")
+def build_graph(checkpointer=None):
+    """构建并编译电商问数 Agent 图"""
+    builder = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
-# 表和指标都过滤完成后，统一补充生成 SQL 所需的上下文
-graph_builder.add_edge("filter_table", "add_extra_context")
-graph_builder.add_edge("filter_metric", "add_extra_context")
-graph_builder.add_edge("add_extra_context", "generate_sql")
-graph_builder.add_edge("generate_sql", "validate_sql")
+    builder.add_node("recognize_intent", recognize_intent)
+    builder.add_node("clarify_intent", clarify_intent)
+    builder.add_node("handle_answer", handle_answer)
+    builder.add_node("handle_reject", handle_reject)
+    builder.add_node("extract_keywords", extract_keywords)
+    builder.add_node("recall_column", recall_column)
+    builder.add_node("recall_value", recall_value)
+    builder.add_node("recall_metric", recall_metric)
+    builder.add_node("merge_retrieved_info", merge_retrieved_info)
+    builder.add_node("filter_metric", filter_metric)
+    builder.add_node("filter_table", filter_table)
+    builder.add_node("check_data_sufficiency", check_data_sufficiency)
+    builder.add_node("add_extra_context", add_extra_context)
+    builder.add_node("generate_sql", generate_sql)
+    builder.add_node("validate_sql", validate_sql)
+    builder.add_node("correct_sql", correct_sql)
+    builder.add_node("run_sql", run_sql)
 
-# SQL 校验通过就直接执行，校验失败则先进入修正节点；修正后的 SQL 必须回流重新校验
-graph_builder.add_conditional_edges(
-    source="validate_sql",
-    path=lambda state: "run_sql" if state["error"] is None else "correct_sql",
-    path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
-)
-graph_builder.add_edge("correct_sql", "validate_sql")
-graph_builder.add_edge("run_sql", END)
+    builder.add_edge(START, "recognize_intent")
+    builder.add_conditional_edges(
+        source="recognize_intent",
+        path=_route_after_intent,
+        path_map={
+            "extract_keywords": "extract_keywords",
+            "clarify_intent": "clarify_intent",
+            "handle_answer": "handle_answer",
+            "handle_reject": "handle_reject",
+        },
+    )
+    builder.add_edge("clarify_intent", "recognize_intent")
+    builder.add_edge("handle_answer", END)
+    builder.add_edge("handle_reject", END)
 
-# 编译后的 graph 是对外使用的 Agent 执行入口
-graph = graph_builder.compile()
+    # 关键词抽取后并行进入三类召回，分别面向字段 字段值和业务指标
+    builder.add_edge("extract_keywords", "recall_column")
+    builder.add_edge("extract_keywords", "recall_value")
+    builder.add_edge("extract_keywords", "recall_metric")
+
+    # 三路召回都完成后，再进入统一的信息合并节点
+    builder.add_edge("recall_column", "merge_retrieved_info")
+    builder.add_edge("recall_value", "merge_retrieved_info")
+    builder.add_edge("recall_metric", "merge_retrieved_info")
+
+    # 合并后的候选信息继续拆成表过滤和指标过滤两条线
+    builder.add_edge("merge_retrieved_info", "filter_table")
+    builder.add_edge("merge_retrieved_info", "filter_metric")
+
+    # 表和指标都过滤完成后，先核查数据边界，充分再补充上下文生成 SQL
+    builder.add_edge("filter_table", "check_data_sufficiency")
+    builder.add_edge("filter_metric", "check_data_sufficiency")
+    builder.add_conditional_edges(
+        source="check_data_sufficiency",
+        path=_route_after_sufficiency,
+        path_map={
+            "add_extra_context": "add_extra_context",
+            "clarify_intent": "clarify_intent",
+            "handle_reject": "handle_reject",
+        },
+    )
+    builder.add_edge("add_extra_context", "generate_sql")
+    builder.add_edge("generate_sql", "validate_sql")
+
+    # SQL 校验通过就直接执行，校验失败则先进入修正节点；修正后的 SQL 必须回流重新校验
+    builder.add_conditional_edges(
+        source="validate_sql",
+        path=lambda state: "run_sql" if state["error"] is None else "correct_sql",
+        path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
+    )
+    builder.add_edge("correct_sql", "validate_sql")
+    builder.add_edge("run_sql", END)
+
+    return builder.compile(checkpointer=checkpointer)
+
+
+# 编译后的 graph 是对外使用的 Agent 执行入口，默认挂载配置的 Checkpointer
+graph = build_graph(checkpointer=create_checkpointer())
 
 # print(graph.get_graph().draw_mermaid())
 

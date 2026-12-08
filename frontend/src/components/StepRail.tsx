@@ -1,6 +1,6 @@
 /**
  * 智能体执行流程图组件
- * 按 LangGraph 节点拓扑展示各步骤状态
+ * 按 LangGraph 节点拓扑展示各步骤状态与单节点耗时
  */
 import { Check, Circle, LoaderCircle, X } from "lucide-react";
 import { cn } from "../lib/format";
@@ -16,41 +16,53 @@ type FlowNode = {
 };
 
 const nodes: FlowNode[] = [
-  { step: "抽取关键词", x: 410, y: 20 },
-  { step: "召回字段信息", x: 150, y: 112 },
-  { step: "召回指标信息", x: 410, y: 112 },
-  { step: "召回字段取值", x: 670, y: 112 },
-  { step: "合并召回信息", x: 410, y: 214 },
-  { step: "过滤指标信息", x: 290, y: 318 },
-  { step: "过滤表信息", x: 530, y: 318 },
-  { step: "添加额外上下文", x: 410, y: 422, w: 176 },
-  { step: "生成SQL", x: 410, y: 526 },
-  { step: "校验SQL", x: 410, y: 630 },
-  { step: "校正SQL", x: 670, y: 630 },
-  { step: "执行SQL", x: 410, y: 724 },
+  { step: "意图识别", x: 410, y: 16 },
+  { step: "意图澄清", x: 140, y: 108 },
+  { step: "能力引导", x: 650, y: 108 },
+  { step: "礼貌拒答", x: 650, y: 172 },
+  { step: "抽取关键词", x: 410, y: 112 },
+  { step: "召回字段信息", x: 150, y: 204 },
+  { step: "召回指标信息", x: 410, y: 204 },
+  { step: "召回字段取值", x: 670, y: 204 },
+  { step: "合并召回信息", x: 410, y: 304 },
+  { step: "过滤指标信息", x: 290, y: 404 },
+  { step: "过滤表信息", x: 530, y: 404 },
+  { step: "核查数据边界", x: 410, y: 504, w: 176 },
+  { step: "添加额外上下文", x: 410, y: 604, w: 176 },
+  { step: "生成SQL", x: 410, y: 704 },
+  { step: "校验SQL", x: 410, y: 804 },
+  { step: "校正SQL", x: 670, y: 804 },
+  { step: "执行SQL", x: 410, y: 896 },
 ];
 
 const connectors = [
-  "M410 60 L410 84 L150 84 L150 106",
-  "M410 60 L410 106",
-  "M410 60 L410 84 L670 84 L670 106",
-  "M150 152 L150 178 L410 178 L410 208",
-  "M410 152 L410 208",
-  "M670 152 L670 178 L410 178 L410 208",
-  "M410 254 L410 282 L290 282 L290 312",
-  "M410 254 L410 282 L530 282 L530 312",
-  "M290 358 L290 386 L410 386 L410 416",
-  "M530 358 L530 386 L410 386 L410 416",
-  "M410 462 L410 520",
-  "M410 566 L410 624",
-  "M410 670 L410 718",
-  "M488 650 L586 650",
-  "M670 670 L670 696 L410 696 L410 718",
+  "M410 56 L410 106",
+  "M332 36 L140 36 L140 102",
+  "M488 36 L650 36 L650 102",
+  "M488 42 L575 42 L575 192 L572 192",
+  "M410 152 L410 176 L150 176 L150 198",
+  "M410 152 L410 198",
+  "M410 152 L410 176 L670 176 L670 198",
+  "M150 244 L150 270 L410 270 L410 298",
+  "M410 244 L410 298",
+  "M670 244 L670 270 L410 270 L410 298",
+  "M410 344 L410 370 L290 370 L290 398",
+  "M410 344 L410 370 L530 370 L530 398",
+  "M290 444 L290 470 L410 470 L410 498",
+  "M530 444 L530 470 L410 470 L410 498",
+  "M410 544 L410 598",
+  "M410 644 L410 698",
+  "M410 744 L410 798",
+  "M410 844 L410 890",
+  "M488 824 L586 824",
+  "M670 844 L670 870 L410 870 L410 890",
 ];
 
 const branchLabels = [
-  { text: "有误", x: 530, y: 642 },
-  { text: "无误", x: 366, y: 704 },
+  { text: "澄清", x: 220, y: 28 },
+  { text: "直答/拒答", x: 545, y: 28 },
+  { text: "有误", x: 530, y: 816 },
+  { text: "无误", x: 366, y: 878 },
 ];
 
 function getStatusMap(steps: StepState[]) {
@@ -60,28 +72,29 @@ function getStatusMap(steps: StepState[]) {
   }, {});
 }
 
-function statusFor(step: string, map: Record<string, StepState>): FlowStatus {
-  return map[step]?.status ?? "pending";
+function formatDuration(durationMs?: number) {
+  if (durationMs === undefined) return null;
+  if (durationMs < 1000) return `${durationMs}ms`;
+  return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 function NodeIcon({ status }: { status: FlowStatus }) {
   if (status === "running") {
     return <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />;
   }
-
   if (status === "success") {
     return <Check className="h-3.5 w-3.5" aria-hidden="true" />;
   }
-
   if (status === "error") {
     return <X className="h-3.5 w-3.5" aria-hidden="true" />;
   }
-
   return <Circle className="h-3.5 w-3.5" aria-hidden="true" />;
 }
 
-function FlowNodeCard({ node, status }: { node: FlowNode; status: FlowStatus }) {
-  const width = node.w ?? 156;
+function FlowNodeCard({ node, state }: { node: FlowNode; state?: StepState }) {
+  const width = node.w ?? 164;
+  const status: FlowStatus = state?.status ?? "pending";
+  const durationLabel = formatDuration(state?.durationMs);
 
   return (
     <div
@@ -90,7 +103,7 @@ function FlowNodeCard({ node, status }: { node: FlowNode; status: FlowStatus }) 
     >
       <div
         className={cn(
-          "flex h-10 items-center gap-2 border px-3 text-sm font-semibold shadow-line transition",
+          "flex h-10 items-center gap-2 border px-2.5 text-sm font-semibold shadow-line transition",
           status === "pending" && "border-ink/10 bg-white/55 text-ink/45",
           status === "running" && "border-brass/45 bg-brass/15 text-ink",
           status === "success" && "border-moss/25 bg-moss/10 text-ink",
@@ -109,6 +122,11 @@ function FlowNodeCard({ node, status }: { node: FlowNode; status: FlowStatus }) 
           <NodeIcon status={status} />
         </span>
         <span className="min-w-0 flex-1 truncate">{node.step}</span>
+        {durationLabel && (
+          <span className="shrink-0 font-mono text-[11px] font-normal text-ink/55">
+            {durationLabel}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -127,10 +145,10 @@ export function StepRail({ steps = [] }: { steps?: StepState[] }) {
       </div>
 
       <div className="overflow-x-auto">
-        <div className="relative mx-auto h-[780px] w-[820px]">
+        <div className="relative mx-auto h-[950px] w-[820px]">
           <svg
             className="pointer-events-none absolute inset-0 h-full w-full"
-            viewBox="0 0 820 780"
+            viewBox="0 0 820 950"
             fill="none"
             aria-hidden="true"
           >
@@ -161,7 +179,7 @@ export function StepRail({ steps = [] }: { steps?: StepState[] }) {
                 x={label.x}
                 y={label.y}
                 fill="rgba(32,32,29,0.62)"
-                fontSize="13"
+                fontSize="12"
                 fontWeight="600"
               >
                 {label.text}
@@ -170,11 +188,7 @@ export function StepRail({ steps = [] }: { steps?: StepState[] }) {
           </svg>
 
           {nodes.map((node) => (
-            <FlowNodeCard
-              key={node.step}
-              node={node}
-              status={statusFor(node.step, statusMap)}
-            />
+            <FlowNodeCard key={node.step} node={node} state={statusMap[node.step]} />
           ))}
         </div>
       </div>

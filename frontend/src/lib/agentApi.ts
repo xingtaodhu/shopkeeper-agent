@@ -1,24 +1,33 @@
 /**
  * 智能体接口客户端
- * 封装后端 /api/query SSE 流式接口请求与事件解析逻辑
+ * 封装后端 /api/query SSE 流式接口请求与 /api/feedback 反馈提交逻辑
  */
-import type { AgentEvent } from "../types/agent";
+import type { AgentEvent, FeedbackPayload } from "../types/agent";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "";
+
+export type QueryRequest =
+  | string
+  | {
+      query: string;
+      thread_id?: string;
+      is_clarification_reply?: boolean;
+    };
 
 type QueryOptions = {
   signal?: AbortSignal;
   onEvent: (event: AgentEvent) => void;
 };
 
-export async function streamQuery(query: string, options: QueryOptions) {
+export async function streamQuery(input: QueryRequest, options: QueryOptions) {
+  const payload = typeof input === "string" ? { query: input } : input;
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify(payload),
     signal: options.signal,
   });
 
@@ -57,7 +66,20 @@ export async function streamQuery(query: string, options: QueryOptions) {
   }
 }
 
-function parseSseChunk(chunk: string): AgentEvent | null {
+export async function submitFeedback(payload: FeedbackPayload): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/feedback`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(`反馈提交失败：HTTP ${response.status}`);
+  }
+}
+
+export function parseSseChunk(chunk: string): AgentEvent | null {
   const payload = chunk
     .split("\n")
     .filter((line) => line.startsWith("data:"))

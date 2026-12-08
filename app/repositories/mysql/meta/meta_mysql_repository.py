@@ -16,6 +16,7 @@ from app.entities.column_metric import ColumnMetric
 from app.entities.metric_info import MetricInfo
 from app.entities.table_info import TableInfo
 from app.models.column_info import ColumnInfoMySQL
+from app.models.metric_info import MetricInfoMySQL
 from app.models.table_info import TableInfoMySQL
 from app.repositories.mysql.meta.mappers.column_info_mapper import ColumnInfoMapper
 from app.repositories.mysql.meta.mappers.column_metric_mapper import ColumnMetricMapper
@@ -82,3 +83,41 @@ class MetaMySQLRepository:
         )
         result = await self.session.scalars(stmt)
         return [ColumnInfoMapper.to_entity(model) for model in result.all()]
+
+    async def get_capability_summary(self) -> dict:
+        """获取轻量级数仓能力摘要（可用表、字段与指标清单），用于意图识别与能力引导"""
+        table_models = (await self.session.scalars(select(TableInfoMySQL))).all()
+        column_models = (await self.session.scalars(select(ColumnInfoMySQL))).all()
+        metric_models = (await self.session.scalars(select(MetricInfoMySQL))).all()
+
+        columns_by_table: dict[str, list[str]] = {}
+        for col in column_models:
+            if col.table_id and col.name:
+                columns_by_table.setdefault(col.table_id, []).append(col.name)
+
+        tables = [
+            {
+                "name": t.name,
+                "role": t.role,
+                "description": t.description,
+                "columns": columns_by_table.get(t.id, []),
+            }
+            for t in table_models
+        ]
+        metrics = [
+            {
+                "name": m.name,
+                "description": m.description,
+                "alias": m.alias or [],
+            }
+            for m in metric_models
+        ]
+        return {
+            "tables": tables,
+            "metrics": metrics,
+            "sample_queries": [
+                "统计华北地区的销售总额",
+                "查询各商品品类的销量和销售额",
+                "按会员等级统计订单数和销售额",
+            ],
+        }
