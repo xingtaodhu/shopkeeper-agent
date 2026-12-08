@@ -29,9 +29,9 @@ qdrant:
   embedding_size: 1024
 
 embedding:
-  host: localhost
-  port: 8081
   model: BAAI/bge-large-zh-v1.5
+  api_key: ${oc.env:EMBEDDING_API_KEY}
+  base_url: https://api.siliconflow.cn/v1
 
 es:
   host: localhost
@@ -39,9 +39,9 @@ es:
   index_name: data_agent
 
 llm:
-  model_name: Pro/zai-org/GLM-5.1
+  model_name: deepseek-chat
   api_key: ${oc.env:LLM_API_KEY}
-  base_url: https://api.siliconflow.cn/v1
+  base_url: https://api.deepseek.com/v1
 
 sql_security:
   max_limit: 1000
