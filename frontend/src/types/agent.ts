@@ -39,6 +39,40 @@ export type CancelledEvent = {
   trace?: TraceInfo;
 };
 
+export type LogicCardMetric = {
+  name: string;
+  certified: boolean;
+  definition?: string;
+};
+
+export type LogicCardData = {
+  metrics: LogicCardMetric[];
+  time_range?: string | null;
+  filters: string[];
+  dimensions: string[];
+  order_and_limit: string;
+  source_tables: string[];
+};
+
+export type ColumnMetaItem = {
+  key: string;
+  label: string;
+  format: "currency" | "percent" | "integer" | "number" | "text" | string;
+};
+
+export type ResultWarningItem = {
+  level: "info" | "warning" | string;
+  code: "TRUNCATED" | "EMPTY" | "HIGH_NULL" | "FILTER_GAP" | string;
+  message: string;
+};
+
+export type LogicCardEvent = {
+  type: "logic_card";
+  logic_card: LogicCardData;
+  column_meta: ColumnMetaItem[];
+  warnings: ResultWarningItem[];
+};
+
 export type SummaryDeltaEvent = {
   type: "summary_delta";
   delta: string;
@@ -103,6 +137,7 @@ export type ErrorEvent = {
 export type AgentEvent =
   | MetaEvent
   | CancelledEvent
+  | LogicCardEvent
   | SummaryDeltaEvent
   | SummaryDoneEvent
   | StatusNoticeEvent
@@ -151,6 +186,9 @@ export type ChatMessage = {
   status?: "streaming" | "clarifying" | "done" | "cancelled" | "error";
   steps?: StepState[];
   result?: unknown;
+  logicCard?: LogicCardData;
+  columnMeta?: ColumnMetaItem[];
+  warnings?: ResultWarningItem[];
   summaryText?: string;
   statusNotice?: string;
   error?: string;

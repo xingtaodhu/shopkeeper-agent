@@ -19,7 +19,9 @@ from app.agent.nodes.analyze_previous_result import analyze_previous_result
 from app.agent.nodes.check_data_sufficiency import check_data_sufficiency
 from app.agent.nodes.clarify_intent import clarify_intent
 from app.agent.nodes.correct_sql import correct_sql
+from app.agent.nodes.explain_and_summarize import explain_and_summarize
 from app.agent.nodes.extract_keywords import extract_keywords
+from app.agent.nodes.extract_sql_facts import extract_sql_facts_node
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
@@ -91,6 +93,8 @@ def build_graph(checkpointer=None):
     builder.add_node("validate_sql", validate_sql)
     builder.add_node("correct_sql", correct_sql)
     builder.add_node("run_sql", run_sql)
+    builder.add_node("extract_sql_facts", extract_sql_facts_node)
+    builder.add_node("explain_and_summarize", explain_and_summarize)
 
     builder.add_edge(START, "recognize_intent")
     builder.add_conditional_edges(
@@ -145,7 +149,9 @@ def build_graph(checkpointer=None):
         path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
     )
     builder.add_edge("correct_sql", "validate_sql")
-    builder.add_edge("run_sql", END)
+    builder.add_edge("run_sql", "extract_sql_facts")
+    builder.add_edge("extract_sql_facts", "explain_and_summarize")
+    builder.add_edge("explain_and_summarize", END)
 
     return builder.compile(checkpointer=checkpointer)
 

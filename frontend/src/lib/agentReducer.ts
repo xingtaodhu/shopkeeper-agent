@@ -38,6 +38,15 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
     };
   }
 
+  if (event.type === "logic_card") {
+    return {
+      ...message,
+      logicCard: event.logic_card,
+      columnMeta: event.column_meta,
+      warnings: event.warnings,
+    };
+  }
+
   if (event.type === "summary_delta") {
     return {
       ...message,
@@ -193,6 +202,9 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
       status,
       steps,
       result: preview.rows,
+      logicCard: (turn.logic_card_json as ChatMessage["logicCard"]) ?? undefined,
+      columnMeta: (preview.column_meta as ChatMessage["columnMeta"]) ?? undefined,
+      warnings: (preview.warnings as ChatMessage["warnings"]) ?? undefined,
       summaryText: turn.summary_text ?? undefined,
       error: turn.status === "error" ? turn.summary_text || "查询失败" : undefined,
       clarify,

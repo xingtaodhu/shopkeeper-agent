@@ -1,8 +1,7 @@
 """
 SQL 执行节点
 
-负责执行最终 SQL，并记录查询结果。
-它是当前 SQL 闭环的结束节点，执行完成后流程进入 END。
+负责执行最终 SQL，记录脱敏日志并下发结果事件与写回 sql_result 状态。
 """
 
 from langgraph.runtime import Runtime
@@ -12,6 +11,7 @@ from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
 from app.core.context import summarize_sql_result
 from app.core.log import logger
+from app.repositories.mysql.meta.conversation_repository import to_json_safe
 
 
 async def run_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
@@ -22,23 +22,23 @@ async def run_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
-        # 这里拿到的可能是 generate_sql 直接通过校验的 SQL，也可能是 correct_sql 覆盖后的 SQL
         sql = state["sql"]
         dw_mysql_repository = runtime.context["dw_mysql_repository"]
 
-        # 真实数据库访问统一封装在仓储层，节点只负责从状态取 SQL 并触发执行
         allowed_tables = None
         if app_config.sql_security.enforce_table_whitelist:
             table_infos = state.get("table_infos") or []
             allowed_tables = {t["name"] for t in table_infos if t.get("name")}
 
         result = await dw_mysql_repository.run(sql, allowed_tables=allowed_tables)
+        safe_rows = to_json_safe(result)
         if app_config.observability.redact_sql_results:
-            logger.info(f"SQL执行完成：{summarize_sql_result(result)}")
+            logger.info(f"SQL执行完成：{summarize_sql_result(safe_rows)}")
         else:
-            logger.info(f"SQL执行结果：{result}")
+            logger.info(f"SQL执行结果：{safe_rows}")
         writer({"type": "progress", "step": step, "status": "success"})
-        writer({"type": "result", "data": result})
+        writer({"type": "result", "data": safe_rows})
+        return {"sql_result": safe_rows}
 
     except Exception as e:
         logger.error(f"{step} failed: {e}")

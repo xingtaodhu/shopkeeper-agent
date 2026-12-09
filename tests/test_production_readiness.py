@@ -699,3 +699,72 @@ async def test_cancelled_turn_does_not_pollute_context_and_concurrent_thread_ret
         assert "被取消的问题" not in prompts_seen[-1]
         turns = await conv_repo.list_turns("th-iso-1")
         assert [t["status"] for t in turns] == ["cancelled", "succeeded"]
+
+
+# =============================================================================
+# Ticket 04: 运营基础信任层（AST 口径卡片、风险预警、流式总结与降级持久化）
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_trust_layer_emits_logic_card_warnings_and_degrades_summary_safely():
+    conv_repo = InMemoryConversationRepository()
+
+    def _summary_or_other(prompt: str) -> Any:
+        if "确定性查询口径" in prompt:
+            # 模拟总结节点超时，验证静默降级不阻断口径卡片与表格返回
+            return FakeHTTPStatusError(504, "Summary timeout")
+        raise AssertionError(f"未匹配: {prompt[:80]}")
+
+    llm = RaisingScriptedLLM(
+        handlers=[
+            ("意图识别", json.dumps({"intent": "data_query"})),
+            ("字段语义", json.dumps(["order_amount", "region_name"])),
+            ("指标概念", json.dumps(["GMV"])),
+            ("字段值层面", json.dumps(["华北"])),
+            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})),
+            ("候选指标信息", json.dumps(["GMV"])),
+            ("数据边界核查", json.dumps({"action": "proceed"})),
+            ("资深的数据库专家", "SELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name"),
+            ("确定性查询口径", _summary_or_other),
+        ]
+    )
+    dw_repo = FakeDWRepository(rows=[{"region_name": "华北", "gmv": 12800.0}])
+    _mount_gateway_service(
+        gateway=LLMGateway.from_model(llm, max_retries=0),
+        dw_repo=dw_repo,
+        conv_repo=conv_repo,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.post(
+            "/api/query",
+            json={"query": "统计华北地区销售额", "thread_id": "th-trust-1"},
+            headers={"X-User-Id": "op1"},
+        )
+        assert resp.status_code == 200
+        events = parse_sse_events(resp.text)
+
+        logic_events = [e for e in events if e.get("type") == "logic_card"]
+        assert len(logic_events) == 1
+        lc = logic_events[0]["logic_card"]
+        assert lc["metrics"][0]["name"] == "GMV"
+        assert lc["metrics"][0]["certified"] is True
+        # 问了“华北”但 SQL 没加 WHERE -> 确定性触发 FILTER_GAP 预警
+        assert any(w["code"] == "FILTER_GAP" for w in logic_events[0]["warnings"])
+        # 总结节点已降级，但 result 与 logic_card 均完整返回
+        assert any(e.get("type") == "result" for e in events)
+        trace = [e for e in events if e.get("type") == "trace"][0]
+        assert "explain_and_summarize" in trace["degraded_nodes"]
+
+        # 刷新会话后可恢复口径卡片与预警
+        turns_resp = await client.get(
+            "/api/conversations/th-trust-1/turns",
+            headers={"X-User-Id": "op1"},
+        )
+        assert turns_resp.status_code == 200
+        turn = turns_resp.json()["turns"][0]
+        assert turn["logic_card_json"]["metrics"][0]["name"] == "GMV"
+        assert turn["result_preview_json"]["warnings"][0]["code"] == "FILTER_GAP"
