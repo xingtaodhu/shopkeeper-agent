@@ -112,9 +112,7 @@ class LLMProviderConfig:
     timeout_sec: LLMTimeoutConfig = field(default_factory=LLMTimeoutConfig)
     max_retries: int = 2
     structured_output_mode: str | None = None
-    circuit_breaker: CircuitBreakerConfig = field(
-        default_factory=CircuitBreakerConfig
-    )
+    circuit_breaker: CircuitBreakerConfig = field(default_factory=CircuitBreakerConfig)
 
 
 @dataclass

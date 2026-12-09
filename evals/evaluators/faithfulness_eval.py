@@ -15,7 +15,9 @@ import re
 from itertools import combinations
 from typing import Any
 
-_NUMBER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|万|亿)?")
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|万|亿)?"
+)
 _DATE_OR_ORDINAL_CONTEXT_RE = re.compile(
     r"(?:20\d{2}\s*年|Q[1-4]|第\s*\d+\s*[名轮季条]|TOP\s*\d+|\d{1,2}\s*月|\d{1,2}\s*日|\d{4}-\d{2}-\d{2})",
     re.IGNORECASE,
@@ -52,7 +54,7 @@ def _build_derived_value_pool(rows: list[dict[str, Any]]) -> list[float]:
                 num = float(v)
                 pool.append(num)
                 col_numbers.setdefault(k, []).append(num)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
 
     for nums in col_numbers.values():
@@ -115,7 +117,13 @@ async def judge_logic_card_consistency(
     )
     raw = await gateway.text_invoke(prompt, tier="fast")
     try:
-        cleaned = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        cleaned = (
+            raw.strip()
+            .removeprefix("```json")
+            .removeprefix("```")
+            .removesuffix("```")
+            .strip()
+        )
         data = json.loads(cleaned)
         if isinstance(data, dict) and "consistent" in data:
             return data

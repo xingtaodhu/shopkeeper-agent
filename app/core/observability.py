@@ -248,7 +248,9 @@ class LangfuseObservabilitySink:
         cfg = app_config.observability.langfuse
         self._enabled = bool(cfg.enabled and cfg.public_key and cfg.secret_key)
         self._host = cfg.host.rstrip("/") if cfg.host else ""
-        self._trace_url_base = cfg.trace_url_base.rstrip("/") if cfg.trace_url_base else ""
+        self._trace_url_base = (
+            cfg.trace_url_base.rstrip("/") if cfg.trace_url_base else ""
+        )
         self._client: Any | None = None
         self._traces: dict[str, Any] = {}
         if self._enabled:

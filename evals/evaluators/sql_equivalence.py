@@ -35,7 +35,7 @@ def _normalize_scalar(value: Any) -> tuple[str, Any]:
     try:
         num = float(str(value).strip())
         return ("num", num)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return ("str", str(value).strip())
 
 
@@ -112,9 +112,7 @@ def extract_sql_tables(sql: str) -> set[str]:
     if stmt is None:
         return set()
     cte_names = {
-        cte.alias_or_name.lower()
-        for cte in stmt.find_all(exp.CTE)
-        if cte.alias_or_name
+        cte.alias_or_name.lower() for cte in stmt.find_all(exp.CTE) if cte.alias_or_name
     }
     return {
         t.name.lower()

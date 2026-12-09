@@ -213,7 +213,9 @@ class SqliteCheckpointSaver(BaseCheckpointSaver[str]):
         checkpoint_ns = config["configurable"].get("checkpoint_ns", "")
         parent_id = config["configurable"].get("checkpoint_id")
         c_type, c_blob = self.serde.dumps_typed(checkpoint)
-        m_type, m_blob = self.serde.dumps_typed(get_checkpoint_metadata(config, metadata))
+        m_type, m_blob = self.serde.dumps_typed(
+            get_checkpoint_metadata(config, metadata)
+        )
         with self._lock, self.conn:
             self.conn.execute(
                 "INSERT OR REPLACE INTO checkpoints "
@@ -270,7 +272,9 @@ class SqliteCheckpointSaver(BaseCheckpointSaver[str]):
 
     def delete_thread(self, thread_id: str) -> None:
         with self._lock, self.conn:
-            self.conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+            self.conn.execute(
+                "DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,)
+            )
             self.conn.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
 
     async def aget_tuple(self, config: dict[str, Any]) -> CheckpointTuple | None:
@@ -288,7 +292,9 @@ class SqliteCheckpointSaver(BaseCheckpointSaver[str]):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(self.put, config, checkpoint, metadata, new_versions)
+        return await asyncio.to_thread(
+            self.put, config, checkpoint, metadata, new_versions
+        )
 
     async def aput_writes(
         self,

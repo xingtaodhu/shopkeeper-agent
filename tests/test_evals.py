@@ -45,7 +45,12 @@ def test_sql_equivalence_ignores_aliases_and_respects_order():
 
 
 def test_recall_and_l3_faithfulness_grounding():
-    assert compute_recall(["fact_order", "dim_region"], ["fact_order", "dim_region", "dim_date"]) == 1.0
+    assert (
+        compute_recall(
+            ["fact_order", "dim_region"], ["fact_order", "dim_region", "dim_date"]
+        )
+        == 1.0
+    )
     assert compute_recall(["fact_order", "dim_region"], ["fact_order"]) == 0.5
 
     rows = [
@@ -94,7 +99,10 @@ def test_diff_reporter_and_bad_case_export(tmp_path: Path):
         {
             "record": {
                 "message": "生成的SQL：SELECT * FROM fact_order",
-                "extra": {"trace_id": "tr-bad-1", "query": "查手机号 13800138000 的订单"},
+                "extra": {
+                    "trace_id": "tr-bad-1",
+                    "query": "查手机号 13800138000 的订单",
+                },
             }
         },
         {
@@ -104,7 +112,9 @@ def test_diff_reporter_and_bad_case_export(tmp_path: Path):
             }
         },
     ]
-    log_file.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records), encoding="utf-8")
+    log_file.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in records), encoding="utf-8"
+    )
     cases = export_from_logs(log_dir, days=7)
     assert len(cases) == 1
     assert "<PHONE>" in cases[0]["query"]

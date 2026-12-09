@@ -94,7 +94,9 @@ def _infer_column_format(
         )
     ):
         return "currency"
-    if any(k in low for k in ("count", "cnt", "qty", "quantity", "订单数", "销量", "件数")):
+    if any(
+        k in low for k in ("count", "cnt", "qty", "quantity", "订单数", "销量", "件数")
+    ):
         return "integer"
 
     meta = col_lookup.get(low)
@@ -130,9 +132,7 @@ def _split_and_predicates(node: exp.Expression) -> list[exp.Expression]:
 
 def _extract_source_tables(stmt: exp.Expression) -> list[str]:
     cte_names = {
-        cte.alias_or_name.lower()
-        for cte in stmt.find_all(exp.CTE)
-        if cte.alias_or_name
+        cte.alias_or_name.lower() for cte in stmt.find_all(exp.CTE) if cte.alias_or_name
     }
     tables: list[str] = []
     seen: set[str] = set()
@@ -211,7 +211,11 @@ def _detect_filter_gap(
             gaps.append(f"{year}年")
     for q_cn, q_en in _QUARTER_RE.findall(query):
         q_norm = _QUARTER_CN_MAP.get(q_cn) or (f"Q{q_en}" if q_en else "")
-        if q_norm and q_norm.lower() not in where_sql_lower and q_norm[-1] not in where_sql_lower:
+        if (
+            q_norm
+            and q_norm.lower() not in where_sql_lower
+            and q_norm[-1] not in where_sql_lower
+        ):
             gaps.append(q_norm)
     for month in _MONTH_RE.findall(query):
         if month not in where_sql_lower and month.zfill(2) not in where_sql_lower:
@@ -256,7 +260,9 @@ def extract_sql_facts(
             where_sql_lower = where_node.this.sql(dialect="mysql").lower()
             for pred in _split_and_predicates(where_node.this):
                 pred_sql = pred.sql(dialect="mysql")
-                pred_cols = {c.name.lower() for c in pred.find_all(exp.Column) if c.name}
+                pred_cols = {
+                    c.name.lower() for c in pred.find_all(exp.Column) if c.name
+                }
                 if pred_cols & _TIME_COLUMN_NAMES:
                     time_parts.append(pred_sql)
                 else:
@@ -289,7 +295,11 @@ def extract_sql_facts(
                 limit_val = int(lim_expr.this)
 
     order_desc = "，".join(order_parts) if order_parts else "默认排序"
-    limit_desc = f"最多展示 {limit_val} 行" if limit_val is not None else f"上限 {effective_limit} 行"
+    limit_desc = (
+        f"最多展示 {limit_val} 行"
+        if limit_val is not None
+        else f"上限 {effective_limit} 行"
+    )
     order_and_limit = f"{order_desc}，{limit_desc}"
 
     logic_card: LogicCard = {

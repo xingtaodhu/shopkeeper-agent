@@ -53,8 +53,14 @@ class KeywordListSchema(BaseModel):
     @classmethod
     def _coerce_list(cls, data: Any) -> Any:
         if isinstance(data, list):
-            return {"keywords": [str(item).strip() for item in data if str(item).strip()]}
-        if isinstance(data, dict) and "keywords" in data and isinstance(data["keywords"], list):
+            return {
+                "keywords": [str(item).strip() for item in data if str(item).strip()]
+            }
+        if (
+            isinstance(data, dict)
+            and "keywords" in data
+            and isinstance(data["keywords"], list)
+        ):
             return {
                 "keywords": [
                     str(item).strip() for item in data["keywords"] if str(item).strip()
@@ -92,9 +98,7 @@ class FilteredTablesSchema(BaseModel):
             allowed_cols = allowed_tables[table_name]
             for col in cols:
                 if col not in allowed_cols:
-                    raise ValueError(
-                        f"字段 '{table_name}.{col}' 不在候选字段集合中"
-                    )
+                    raise ValueError(f"字段 '{table_name}.{col}' 不在候选字段集合中")
         return self
 
 
@@ -107,8 +111,14 @@ class FilteredMetricsSchema(BaseModel):
     @classmethod
     def _coerce_list(cls, data: Any) -> Any:
         if isinstance(data, list):
-            return {"metrics": [str(item).strip() for item in data if str(item).strip()]}
-        if isinstance(data, dict) and "metrics" in data and isinstance(data["metrics"], list):
+            return {
+                "metrics": [str(item).strip() for item in data if str(item).strip()]
+            }
+        if (
+            isinstance(data, dict)
+            and "metrics" in data
+            and isinstance(data["metrics"], list)
+        ):
             return {
                 "metrics": [
                     str(item).strip() for item in data["metrics"] if str(item).strip()

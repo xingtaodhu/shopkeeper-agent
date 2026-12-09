@@ -180,9 +180,7 @@ async def _run_offline_eval(dataset_choice: str) -> dict[str, Any]:
                     rows=rows,
                 )
                 summary_mock = (
-                    f"共返回 {len(rows)} 条记录。"
-                    if rows
-                    else "当前条件下无匹配记录。"
+                    f"共返回 {len(rows)} 条记录。" if rows else "当前条件下无匹配记录。"
                 )
                 faith_ok, _ = verify_summary_faithfulness(summary_mock, rows)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -279,12 +277,8 @@ async def _run_offline_eval(dataset_choice: str) -> dict[str, Any]:
         "metric_recall": round(
             statistics.mean(metric_recalls) if metric_recalls else 1.0, 4
         ),
-        "faithfulness_rate": round(
-            faithfulness_hits / max(1, faithfulness_total), 4
-        ),
-        "multi_turn_pass_rate": round(
-            multi_turn_passed / max(1, multi_turn_total), 4
-        ),
+        "faithfulness_rate": round(faithfulness_hits / max(1, faithfulness_total), 4),
+        "multi_turn_pass_rate": round(multi_turn_passed / max(1, multi_turn_total), 4),
         "analyze_previous_accuracy": round(
             analyze_prev_hits / max(1, analyze_prev_total), 4
         ),

@@ -46,7 +46,9 @@ def export_from_logs(
     context_by_trace: dict[str, dict[str, Any]] = {}
 
     for jsonl_file in sorted(log_dir.glob("*.jsonl")):
-        for line in jsonl_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in jsonl_file.read_text(
+            encoding="utf-8", errors="ignore"
+        ).splitlines():
             line = line.strip()
             if not line:
                 continue

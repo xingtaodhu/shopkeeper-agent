@@ -91,7 +91,9 @@ class QueryService:
         try:
             while not stop_event.is_set():
                 if await request.is_disconnected():
-                    logger.info(f"检测到客户端断连，触发请求取消: request_id={request_id}")
+                    logger.info(
+                        f"检测到客户端断连，触发请求取消: request_id={request_id}"
+                    )
                     cancellation_registry.cancel(request_id)
                     return
                 await asyncio.sleep(0.3)
@@ -100,9 +102,7 @@ class QueryService:
         except Exception:
             return
 
-    async def _safe_persist_turn_update(
-        self, request_id: str, **fields: Any
-    ) -> None:
+    async def _safe_persist_turn_update(self, request_id: str, **fields: Any) -> None:
         if self.conversation_repository is None:
             return
         try:
@@ -174,9 +174,7 @@ class QueryService:
             cancel_event=cancel_event,
         )
         degraded_nodes: list[str] = []
-        request_deadline = (
-            time.monotonic() + float(app_config.llm.request_deadline_sec)
-        )
+        request_deadline = time.monotonic() + float(app_config.llm.request_deadline_sec)
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,
             embedding_client=self.embedding_client,
@@ -389,7 +387,9 @@ class QueryService:
                                 if s.get("step") != enriched.get("step")
                             ]
                             steps_collected.append(enriched)
-                        elif ev_type == "result" and isinstance(enriched.get("data"), list):
+                        elif ev_type == "result" and isinstance(
+                            enriched.get("data"), list
+                        ):
                             result_rows_data = to_json_safe(enriched["data"])
                         elif ev_type == "logic_card":
                             logic_card_data = enriched.get("logic_card")

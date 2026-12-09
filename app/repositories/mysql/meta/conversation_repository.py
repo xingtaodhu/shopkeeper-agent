@@ -219,9 +219,9 @@ class MySQLConversationRepository:
     ) -> dict[str, Any]:
         max_idx = (
             await self.session.scalar(
-                select(func.coalesce(func.max(ConversationTurnMySQL.turn_index), 0)).where(
-                    ConversationTurnMySQL.thread_id == thread_id
-                )
+                select(
+                    func.coalesce(func.max(ConversationTurnMySQL.turn_index), 0)
+                ).where(ConversationTurnMySQL.thread_id == thread_id)
             )
             or 0
         )

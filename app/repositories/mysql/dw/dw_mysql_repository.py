@@ -152,7 +152,10 @@ class DWMySQLRepository:
 
         request_id = request_id_ctx_var.get()
         conn_id: int | None = None
-        if request_id not in ("", "-") and cancellation_registry.get(request_id) is not None:
+        if (
+            request_id not in ("", "-")
+            and cancellation_registry.get(request_id) is not None
+        ):
             conn_id = await self._fetch_connection_id()
             if conn_id is not None:
                 cancellation_registry.set_dw_conn_id(request_id, conn_id)

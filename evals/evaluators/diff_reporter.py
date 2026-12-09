@@ -57,10 +57,18 @@ def build_diff_report(
     for key, info in deltas.items():
         b_str = f"{info['baseline']}" if info["baseline"] is not None else "-"
         d_val = info["delta"]
-        d_str = f"{d_val:+.4f}" if isinstance(d_val, float) else (f"{d_val:+d}" if isinstance(d_val, int) else "-")
+        d_str = (
+            f"{d_val:+.4f}"
+            if isinstance(d_val, float)
+            else (f"{d_val:+d}" if isinstance(d_val, int) else "-")
+        )
         lines.append(f"| {key} | {info['current']} | {b_str} | {d_str} |")
 
     lines.append("")
-    lines.append(f"- **新增通过 (Improved)**: {', '.join(improved) if improved else '无'}")
-    lines.append(f"- **退化用例 (Regressed)**: {', '.join(regressed) if regressed else '无'}")
+    lines.append(
+        f"- **新增通过 (Improved)**: {', '.join(improved) if improved else '无'}"
+    )
+    lines.append(
+        f"- **退化用例 (Regressed)**: {', '.join(regressed) if regressed else '无'}"
+    )
     return diff_json, "\n".join(lines) + "\n"

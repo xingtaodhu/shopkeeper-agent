@@ -60,7 +60,9 @@ def test_schemas_domain_validation_and_fence_stripping():
     with pytest.raises(ValidationError):
         IntentDecisionSchema.model_validate({"intent": "clarify"})
     with pytest.raises(ValidationError):
-        SufficiencySchema.model_validate({"action": "clarify", "clarification_question": "  "})
+        SufficiencySchema.model_validate(
+            {"action": "clarify", "clarification_question": "  "}
+        )
 
     kw = KeywordListSchema.model_validate(["GMV", "华东"])
     assert kw.keywords == ["GMV", "华东"]
@@ -258,19 +260,39 @@ def test_sql_explainer_ast_fidelity_and_all_four_warnings():
         {
             "name": "fact_order",
             "columns": [
-                {"name": "order_amount", "type": "decimal", "role": "measure", "alias": ["销售额"]},
-                {"name": "order_quantity", "type": "int", "role": "measure", "alias": ["销量"]},
+                {
+                    "name": "order_amount",
+                    "type": "decimal",
+                    "role": "measure",
+                    "alias": ["销售额"],
+                },
+                {
+                    "name": "order_quantity",
+                    "type": "int",
+                    "role": "measure",
+                    "alias": ["销量"],
+                },
             ],
         },
         {
             "name": "dim_region",
             "columns": [
-                {"name": "region_name", "type": "varchar", "role": "dimension", "alias": ["大区"]},
+                {
+                    "name": "region_name",
+                    "type": "varchar",
+                    "role": "dimension",
+                    "alias": ["大区"],
+                },
             ],
         },
     ]
     metric_infos = [
-        {"name": "GMV", "description": "所有订单的成交金额总和", "relevant_columns": ["fact_order.order_amount"], "alias": []}
+        {
+            "name": "GMV",
+            "description": "所有订单的成交金额总和",
+            "relevant_columns": ["fact_order.order_amount"],
+            "alias": [],
+        }
     ]
 
     # 场景1：用户问了“华东 2025年”，但 SQL 实际没加 WHERE -> FILTER_GAP + HIGH_NULL
@@ -290,7 +312,9 @@ def test_sql_explainer_ast_fidelity_and_all_four_warnings():
         table_infos=table_infos,
         metric_infos=metric_infos,
         rows=rows_high_null,
-        retrieved_value_infos=[ValueInfo(id="v1", column_id="dim_region.region_name", value="华东")],
+        retrieved_value_infos=[
+            ValueInfo(id="v1", column_id="dim_region.region_name", value="华东")
+        ],
         max_limit=1000,
     )
     assert card["filters"] == []

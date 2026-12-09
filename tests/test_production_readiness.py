@@ -199,7 +199,9 @@ async def test_gateway_repairs_invalid_json_and_degrades_safely():
         if filter_attempts["n"] == 1:
             return json.dumps({"fact_order": ["hallucinated_col"]})
         assert "hallucinated_col" in prompt
-        return json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})
+        return json.dumps(
+            {"fact_order": ["order_amount"], "dim_region": ["region_name"]}
+        )
 
     llm = RaisingScriptedLLM(
         handlers=[
@@ -210,7 +212,10 @@ async def test_gateway_repairs_invalid_json_and_degrades_safely():
             ("候选表及字段信息", _filter_table_handler),
             ("候选指标信息", json.dumps(["GMV"])),
             ("数据边界核查", json.dumps({"action": "proceed"})),
-            ("资深的数据库专家", "```sql\nSELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name\n```"),
+            (
+                "资深的数据库专家",
+                "```sql\nSELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name\n```",
+            ),
         ]
     )
     gw = LLMGateway.from_model(llm)
@@ -226,7 +231,9 @@ async def test_gateway_repairs_invalid_json_and_degrades_safely():
     result_events = [e for e in events if e.get("type") == "result"]
     assert len(result_events) == 1
     assert filter_attempts["n"] == 2
-    assert len(deps["embedding"].batch_calls) >= 2  # recall_column 与 recall_metric 批量请求
+    assert (
+        len(deps["embedding"].batch_calls) >= 2
+    )  # recall_column 与 recall_metric 批量请求
 
     trace = [e for e in events if e.get("type") == "trace"][0]
     assert "recall_value" in trace["degraded_nodes"]
@@ -246,10 +253,18 @@ async def test_gateway_429_retry_circuit_breaker_failover_and_status_notice():
             ("字段语义", json.dumps(["order_amount"])),
             ("指标概念", json.dumps(["GMV"])),
             ("字段值层面", json.dumps(["华北"])),
-            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})),
+            (
+                "候选表及字段信息",
+                json.dumps(
+                    {"fact_order": ["order_amount"], "dim_region": ["region_name"]}
+                ),
+            ),
             ("候选指标信息", json.dumps(["GMV"])),
             ("数据边界核查", json.dumps({"action": "proceed"})),
-            ("资深的数据库专家", "SELECT region_name, SUM(order_amount) AS total_sales FROM fact_order GROUP BY region_name"),
+            (
+                "资深的数据库专家",
+                "SELECT region_name, SUM(order_amount) AS total_sales FROM fact_order GROUP BY region_name",
+            ),
         ]
     )
 
@@ -258,7 +273,9 @@ async def test_gateway_429_retry_circuit_breaker_failover_and_status_notice():
             name="primary-ds",
             max_retries=1,
             timeout_sec=LLMTimeoutConfig(fast=5.0, strong=5.0),
-            circuit_breaker=CircuitBreakerConfig(failure_threshold=1, recovery_timeout_sec=30.0),
+            circuit_breaker=CircuitBreakerConfig(
+                failure_threshold=1, recovery_timeout_sec=30.0
+            ),
         ),
         fast_model=primary_llm,
         strong_model=primary_llm,
@@ -269,7 +286,9 @@ async def test_gateway_429_retry_circuit_breaker_failover_and_status_notice():
             name="backup-gw",
             max_retries=1,
             timeout_sec=LLMTimeoutConfig(fast=5.0, strong=5.0),
-            circuit_breaker=CircuitBreakerConfig(failure_threshold=3, recovery_timeout_sec=30.0),
+            circuit_breaker=CircuitBreakerConfig(
+                failure_threshold=3, recovery_timeout_sec=30.0
+            ),
         ),
         fast_model=backup_llm,
         strong_model=backup_llm,
@@ -486,7 +505,9 @@ async def test_multiturn_rewrite_analyze_previous_and_history_restoration():
 
     def _intent_handler(prompt: str) -> str:
         captured_intent_prompts.append(prompt)
-        user_section = prompt.split("【意图分类与多轮双路由规则】：")[0].split("【当前用户问题】：")[-1]
+        user_section = prompt.split("【意图分类与多轮双路由规则】：")[0].split(
+            "【当前用户问题】："
+        )[-1]
         if "换成华东" in user_section:
             assert "SELECT region_name" in prompt  # 上轮 SQL 已注入历史摘要
             return json.dumps(
@@ -513,7 +534,12 @@ async def test_multiturn_rewrite_analyze_previous_and_history_restoration():
             ("字段语义", json.dumps(["order_amount", "region_name"])),
             ("指标概念", json.dumps(["GMV"])),
             ("字段值层面", json.dumps(["华东"])),
-            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})),
+            (
+                "候选表及字段信息",
+                json.dumps(
+                    {"fact_order": ["order_amount"], "dim_region": ["region_name"]}
+                ),
+            ),
             ("候选指标信息", json.dumps(["GMV"])),
             ("数据边界核查", json.dumps({"action": "proceed"})),
             ("资深的数据库专家", _sql_handler),
@@ -638,7 +664,9 @@ async def test_cancelled_turn_does_not_pollute_context_and_concurrent_thread_ret
                 return ChatResult(
                     generations=[
                         ChatGeneration(
-                            message=AIMessage(content=json.dumps({"intent": "data_query"}))
+                            message=AIMessage(
+                                content=json.dumps({"intent": "data_query"})
+                            )
                         )
                     ]
                 )
@@ -656,7 +684,9 @@ async def test_cancelled_turn_does_not_pollute_context_and_concurrent_thread_ret
                 content = json.dumps({"action": "proceed"})
             else:
                 content = "SELECT SUM(order_amount) AS gmv FROM fact_order"
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
+            return ChatResult(
+                generations=[ChatGeneration(message=AIMessage(content=content))]
+            )
 
     _mount_gateway_service(
         gateway=LLMGateway.from_model(MultiScenarioLLM(), fast_timeout_sec=15.0),
@@ -722,10 +752,18 @@ async def test_trust_layer_emits_logic_card_warnings_and_degrades_summary_safely
             ("字段语义", json.dumps(["order_amount", "region_name"])),
             ("指标概念", json.dumps(["GMV"])),
             ("字段值层面", json.dumps(["华北"])),
-            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})),
+            (
+                "候选表及字段信息",
+                json.dumps(
+                    {"fact_order": ["order_amount"], "dim_region": ["region_name"]}
+                ),
+            ),
             ("候选指标信息", json.dumps(["GMV"])),
             ("数据边界核查", json.dumps({"action": "proceed"})),
-            ("资深的数据库专家", "SELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name"),
+            (
+                "资深的数据库专家",
+                "SELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name",
+            ),
             ("确定性查询口径", _summary_or_other),
         ]
     )

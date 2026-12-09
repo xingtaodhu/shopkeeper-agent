@@ -171,7 +171,7 @@ def _extract_retry_after(exc: BaseException) -> float | None:
     try:
         val = float(raw)
         return max(0.0, val)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -222,7 +222,11 @@ def _extract_json_payload(raw_text: str) -> Any:
     arr_end = cleaned.rfind("]")
 
     candidates: list[str] = []
-    if arr_start != -1 and arr_end > arr_start and (obj_start == -1 or arr_start < obj_start):
+    if (
+        arr_start != -1
+        and arr_end > arr_start
+        and (obj_start == -1 or arr_start < obj_start)
+    ):
         candidates.append(cleaned[arr_start : arr_end + 1])
     if obj_start != -1 and obj_end > obj_start:
         candidates.append(cleaned[obj_start : obj_end + 1])
@@ -237,7 +241,9 @@ def _extract_json_payload(raw_text: str) -> Any:
     raise ValueError(f"模型输出不是合法 JSON：{cleaned[:200]}")
 
 
-def _emit_status_notice(stream_writer: Callable[[Any], None] | None, message: str) -> None:
+def _emit_status_notice(
+    stream_writer: Callable[[Any], None] | None, message: str
+) -> None:
     if stream_writer is None:
         return
     try:
@@ -329,9 +335,7 @@ class LLMGateway:
             default_structured_output_mode=structured_output_mode,
         )
 
-    def _effective_timeout(
-        self, base_timeout: float, deadline: float | None
-    ) -> float:
+    def _effective_timeout(self, base_timeout: float, deadline: float | None) -> float:
         if deadline is None:
             return base_timeout
         remaining = deadline - time.monotonic()
@@ -485,7 +489,9 @@ class LLMGateway:
                     if has_astream:
                         emitted_any = False
                         async with asyncio.timeout(timeout):
-                            async for chunk in model.astream(prompt_text, config=config):
+                            async for chunk in model.astream(
+                                prompt_text, config=config
+                            ):
                                 text = (
                                     str(chunk.content)
                                     if isinstance(chunk, BaseMessage)
@@ -567,8 +573,10 @@ class LLMGateway:
                         except NotImplementedError:
                             pass
                 msg = await model.ainvoke(prompt, config=config)
-                return str(msg.content) if isinstance(msg, BaseMessage) else str(
-                    getattr(msg, "content", msg)
+                return (
+                    str(msg.content)
+                    if isinstance(msg, BaseMessage)
+                    else str(getattr(msg, "content", msg))
                 )
 
             return await self._invoke_with_resilience(
