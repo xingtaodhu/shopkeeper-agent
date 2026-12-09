@@ -5,9 +5,11 @@ logging:
     path: logs
     rotation: "10 MB"
     retention: "7 days"
+    format: jsonl
   console:
     enable: true
     level: INFO
+    format: text
 
 db_meta:
   host: ${oc.env:DB_META_HOST,localhost}
@@ -30,7 +32,7 @@ qdrant:
 
 embedding:
   model: BAAI/bge-large-zh-v1.5
-  api_key: ${oc.env:EMBEDDING_API_KEY}
+  api_key: ${oc.env:EMBEDDING_API_KEY, ""}
   base_url: https://api.siliconflow.cn/v1
 
 es:
@@ -40,8 +42,27 @@ es:
 
 llm:
   model_name: deepseek-chat
-  api_key: ${oc.env:LLM_API_KEY}
+  api_key: ${oc.env:LLM_API_KEY, ""}
   base_url: https://api.deepseek.com/v1
+
+checkpointer:
+  backend: memory
+  sqlite_path: data/checkpoints.sqlite
+
+intent:
+  max_clarification_rounds: 2
+  capability_summary_ttl_seconds: 300
+
+observability:
+  langfuse:
+    enabled: true
+    host: ${oc.env:LANGFUSE_HOST,http://localhost:3000}
+    public_key: ${oc.env:LANGFUSE_PUBLIC_KEY, ""}
+    secret_key: ${oc.env:LANGFUSE_SECRET_KEY, ""}
+    sample_rate: 1.0
+    trace_url_base: ${oc.env:LANGFUSE_TRACE_URL_BASE, ""}
+  log_max_text_length: 1000
+  redact_sql_results: true
 
 sql_security:
   max_limit: 1000

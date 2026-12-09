@@ -1,6 +1,6 @@
 /**
  * 前端应用主组件
- * 负责聊天会话状态、SSE 事件消费和整体页面布局
+ * 负责聊天会话状态、HITL 澄清恢复、SSE 事件消费、诊断面板与反馈提交
  */
 import {
   Activity,
@@ -15,9 +15,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./components/Composer";
 import { EmptyState } from "./components/EmptyState";
 import { MessageBubble } from "./components/MessageBubble";
-import { streamQuery } from "./lib/agentApi";
-import { cn, summarizeResult } from "./lib/format";
-import type { AgentEvent, ChatMessage, StepState } from "./types/agent";
+import { streamQuery, submitFeedback, type QueryRequest } from "./lib/agentApi";
+import { applyAgentEvent } from "./lib/agentReducer";
+import { cn } from "./lib/format";
+import type { AgentEvent, ChatMessage, PendingClarification } from "./types/agent";
 
 const examples = [
   "统计 2025 年第一季度各大区的 GMV，并按 GMV 从高到低排序",
@@ -32,27 +33,21 @@ function makeId() {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function upsertStep(steps: StepState[] = [], event: Extract<AgentEvent, { type: "progress" }>) {
-  const next = steps.filter((item) => item.step !== event.step);
-  next.push({
-    step: event.step,
-    status: event.status,
-    updatedAt: Date.now(),
-  });
-  return next;
-}
-
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [activeController, setActiveController] = useState<AbortController | null>(null);
+  const [pendingClarification, setPendingClarification] =
+    useState<PendingClarification | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const isStreaming = Boolean(activeController);
   const canSubmit = draft.trim().length > 0 && !isStreaming;
 
   const completedCount = useMemo(
-    () => messages.filter((message) => message.role === "assistant" && message.status === "done").length,
+    () =>
+      messages.filter((message) => message.role === "assistant" && message.status === "done")
+        .length,
     [messages],
   );
 
@@ -63,9 +58,15 @@ export default function App() {
     });
   }, [messages]);
 
-  const startQuery = async (rawQuery = draft) => {
+  const startQuery = async (
+    rawQuery = draft,
+    clarifyOverride?: { threadId: string },
+  ) => {
     const query = rawQuery.trim();
     if (!query || isStreaming) return;
+
+    const resumeThreadId = clarifyOverride?.threadId ?? pendingClarification?.threadId;
+    const isClarificationReply = Boolean(resumeThreadId);
 
     const userMessage: ChatMessage = {
       id: makeId(),
@@ -86,43 +87,35 @@ export default function App() {
 
     const controller = new AbortController();
     setActiveController(controller);
-    setDraft("");
+    if (!clarifyOverride) {
+      setDraft("");
+    }
+    setPendingClarification(null);
     setMessages((current) => [...current, userMessage, assistantMessage]);
 
     const onEvent = (event: AgentEvent) => {
+      if (event.type === "clarify") {
+        setPendingClarification({
+          threadId: event.thread_id,
+          question: event.question,
+          options: event.options,
+          round: event.round,
+          maxRounds: event.max_rounds,
+        });
+      }
       setMessages((current) =>
-        current.map((message) => {
-          if (message.id !== assistantId) return message;
-
-          if (event.type === "progress") {
-            return {
-              ...message,
-              content: event.status === "running" ? `正在执行：${event.step}` : message.content,
-              steps: upsertStep(message.steps, event),
-            };
-          }
-
-          if (event.type === "result") {
-            return {
-              ...message,
-              status: "done",
-              content: summarizeResult(event.data),
-              result: event.data,
-            };
-          }
-
-          return {
-            ...message,
-            status: "error",
-            content: "这次查询没有成功。",
-            error: event.message,
-          };
-        }),
+        current.map((message) =>
+          message.id === assistantId ? applyAgentEvent(message, event) : message,
+        ),
       );
     };
 
     try {
-      await streamQuery(query, { signal: controller.signal, onEvent });
+      const requestPayload: QueryRequest = isClarificationReply
+        ? { query, thread_id: resumeThreadId, is_clarification_reply: true }
+        : { query };
+
+      await streamQuery(requestPayload, { signal: controller.signal, onEvent });
       setMessages((current) =>
         current.map((message) =>
           message.id === assistantId && message.status === "streaming"
@@ -139,7 +132,11 @@ export default function App() {
                 ...message,
                 status: isAbort ? "done" : "error",
                 content: isAbort ? "已停止本次查询。" : "无法连接问数接口。",
-                error: isAbort ? undefined : error instanceof Error ? error.message : String(error),
+                error: isAbort
+                  ? undefined
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
               }
             : message,
         ),
@@ -147,6 +144,27 @@ export default function App() {
     } finally {
       setActiveController(null);
     }
+  };
+
+  const handleFeedback = async (messageId: string, score: 0 | 1, comment?: string) => {
+    const target = messages.find((m) => m.id === messageId);
+    if (!target?.trace) return;
+
+    await submitFeedback({
+      trace_id: target.trace.trace_id,
+      thread_id: target.trace.thread_id,
+      request_id: target.trace.request_id,
+      score,
+      comment,
+    });
+
+    setMessages((current) =>
+      current.map((m) =>
+        m.id === messageId
+          ? { ...m, feedback: { score, comment, submittedAt: Date.now() } }
+          : m,
+      ),
+    );
   };
 
   const stopQuery = () => {
@@ -157,6 +175,7 @@ export default function App() {
     if (isStreaming) return;
     setMessages([]);
     setDraft("");
+    setPendingClarification(null);
   };
 
   return (
@@ -200,7 +219,10 @@ export default function App() {
                     key={example}
                     type="button"
                     disabled={isStreaming}
-                    onClick={() => startQuery(example)}
+                    onClick={() => {
+                      setPendingClarification(null);
+                      void startQuery(example);
+                    }}
                     className="w-full border border-ink/10 bg-white/42 px-3 py-3 text-left text-sm leading-5 text-ink/75 transition hover:border-moss/35 hover:bg-white/75 disabled:cursor-not-allowed disabled:opacity-55"
                   >
                     {example}
@@ -260,8 +282,25 @@ export default function App() {
               <EmptyState examples={examples} onUseExample={(example) => setDraft(example)} />
             ) : (
               <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 lg:px-8">
-                {messages.map((message) => (
-                  <MessageBubble key={message.id} message={message} />
+                {messages.map((message, index) => (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    isStreaming={isStreaming}
+                    isLatestClarification={
+                      Boolean(pendingClarification) &&
+                      index === messages.length - 1 &&
+                      message.clarify?.threadId === pendingClarification?.threadId
+                    }
+                    onSelectClarificationOption={(threadId, option) =>
+                      void startQuery(option, { threadId })
+                    }
+                    onUseSuggestion={(suggestion) => {
+                      setPendingClarification(null);
+                      void startQuery(suggestion);
+                    }}
+                    onSubmitFeedback={handleFeedback}
+                  />
                 ))}
               </div>
             )}
@@ -270,15 +309,17 @@ export default function App() {
           <div className="border-t border-ink/10 bg-[#efe6d8]/45 px-4 py-2 text-center text-xs text-ink/45">
             <span className="inline-flex items-center gap-2">
               <Leaf className="h-3.5 w-3.5 text-moss" aria-hidden="true" />
-              {isStreaming ? "运行中" : "就绪"}
+              {isStreaming ? "运行中" : pendingClarification ? "等待澄清回复" : "就绪"}
             </span>
           </div>
           <Composer
             value={draft}
             disabled={!canSubmit}
             isStreaming={isStreaming}
+            pendingClarification={pendingClarification}
+            onCancelClarification={() => setPendingClarification(null)}
             onChange={setDraft}
-            onSubmit={() => startQuery()}
+            onSubmit={() => void startQuery()}
             onStop={stopQuery}
           />
         </main>

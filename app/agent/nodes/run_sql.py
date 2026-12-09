@@ -10,6 +10,7 @@ from langgraph.runtime import Runtime
 from app.agent.context import DataAgentContext
 from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
+from app.core.context import summarize_sql_result
 from app.core.log import logger
 
 
@@ -32,7 +33,10 @@ async def run_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
             allowed_tables = {t["name"] for t in table_infos if t.get("name")}
 
         result = await dw_mysql_repository.run(sql, allowed_tables=allowed_tables)
-        logger.info(f"SQL执行结果：{result}")
+        if app_config.observability.redact_sql_results:
+            logger.info(f"SQL执行完成：{summarize_sql_result(result)}")
+        else:
+            logger.info(f"SQL执行结果：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
         writer({"type": "result", "data": result})
 

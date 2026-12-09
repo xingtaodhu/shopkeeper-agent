@@ -22,6 +22,7 @@ class File:
     path: str
     rotation: str
     retention: str
+    format: str = "jsonl"
 
 
 @dataclass
@@ -30,6 +31,7 @@ class Console:
 
     enable: bool
     level: str
+    format: str = "text"
 
 
 @dataclass
@@ -103,6 +105,43 @@ class SQLSecurityConfig:
 
 
 @dataclass
+class CheckpointerConfig:
+    """LangGraph 检查点持久化配置"""
+
+    backend: str = "memory"
+    sqlite_path: str = "data/checkpoints.sqlite"
+
+
+@dataclass
+class IntentConfig:
+    """意图识别与澄清配置"""
+
+    max_clarification_rounds: int = 2
+    capability_summary_ttl_seconds: int = 300
+
+
+@dataclass
+class LangfuseConfig:
+    """Langfuse 追踪配置"""
+
+    enabled: bool = False
+    host: str = "http://localhost:3000"
+    public_key: str = ""
+    secret_key: str = ""
+    sample_rate: float = 1.0
+    trace_url_base: str = ""
+
+
+@dataclass
+class ObservabilityConfig:
+    """可观测性总配置"""
+
+    langfuse: LangfuseConfig = field(default_factory=LangfuseConfig)
+    log_max_text_length: int = 1000
+    redact_sql_results: bool = True
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -114,6 +153,9 @@ class AppConfig:
     es: ESConfig
     llm: LLMConfig
     sql_security: SQLSecurityConfig = field(default_factory=SQLSecurityConfig)
+    checkpointer: CheckpointerConfig = field(default_factory=CheckpointerConfig)
+    intent: IntentConfig = field(default_factory=IntentConfig)
+    observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

@@ -1,10 +1,8 @@
 """
 电商问数 Agent 状态定义
 
-State 是 LangGraph 各节点之间传递和更新的共享数据
-本章在用户原始问题之外，新增关键词列表和三路召回结果
-并把召回到的实体整理成后续提示词更容易消费的表信息和指标信息
-SQL 生成闭环会继续写入候选 SQL 以及校验错误信息，用于控制校正或执行分支
+State 是 LangGraph 各节点之间传递和更新的共享数据。
+所有字段必须保持可序列化，以兼容 Checkpointer 断点快照与恢复。
 """
 
 from typing import TypedDict
@@ -19,7 +17,6 @@ class MetricInfoState(TypedDict):
 
     name: str
     description: str
-    # 指标依赖的字段 id，用来提示模型不要脱离业务口径随意计算
     relevant_columns: list[str]
     alias: list[str]
 
@@ -30,7 +27,6 @@ class ColumnInfoState(TypedDict):
     name: str
     type: str
     role: str
-    # 字段真实样例值，尤其用于辅助 where 条件里的枚举值选择
     examples: list
     description: str
     alias: list[str]
@@ -60,21 +56,48 @@ class DBInfoState(TypedDict):
     version: str
 
 
-class DataAgentState(TypedDict):
+class ClarificationTurn(TypedDict):
+    """单轮澄清问答记录"""
+
+    question: str
+    answer: str
+
+
+class DataAgentState(TypedDict, total=False):
     """一次问数链路中的核心状态"""
 
-    query: str  # 用户输入的查询
-    keywords: list[str]  # 抽取的关键词
-    retrieved_column_infos: list[ColumnInfo]  # 检索到的字段信息
-    retrieved_metric_infos: list[MetricInfo]  # 检索到的指标信息
-    retrieved_value_infos: list[ValueInfo]  # 检索到的取值信息
+    query: str  # 当前用于检索和 SQL 生成的查询（澄清后会融合补充信息）
+    original_query: str  # 用户最初输入的问题
 
-    table_infos: list[TableInfoState]  # 合并和补齐后的表结构上下文
-    metric_infos: list[MetricInfoState]  # 合并后的指标上下文
-    date_info: DateInfoState  # 当前日期 星期和季度信息
-    db_info: DBInfoState  # 数据库方言和版本信息
+    # 意图识别与直接回复/拒答字段
+    intent: str  # data_query | clarify | chat_or_help | out_of_scope
+    intent_reason: str  # 意图/拒答细分原因
+    direct_response: str  # chat_or_help / out_of_scope 面向用户的回复文案
+    suggestions: list[str]  # 可点击的推荐问法
 
-    sql: str  # 生成或校正后的SQL
+    # HITL 澄清字段
+    clarification_question: str
+    clarification_options: list[str]
+    clarification_round: int
+    clarification_history: list[ClarificationTurn]
+    clarification_source: str  # pre_intent | data_sufficiency
 
-    error: str | None  # 校验SQL时出现的错误信息
-    retry_count: int  # SQL 校验失败后的已重试次数
+    # 召回与上下文字段
+    keywords: list[str]
+    retrieved_column_infos: list[ColumnInfo]
+    retrieved_metric_infos: list[MetricInfo]
+    retrieved_value_infos: list[ValueInfo]
+
+    table_infos: list[TableInfoState]
+    metric_infos: list[MetricInfoState]
+    date_info: DateInfoState
+    db_info: DBInfoState
+
+    # 过滤后数据边界核查字段
+    data_sufficient: bool
+    missing_data_reason: str
+
+    # SQL 闭环字段
+    sql: str
+    error: str | None
+    retry_count: int
