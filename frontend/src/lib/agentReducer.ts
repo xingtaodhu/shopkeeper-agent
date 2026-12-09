@@ -194,6 +194,10 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
       durationMs: s.duration_ms,
     }));
 
+    const hasResultTable =
+      (Array.isArray(preview.rows) && preview.rows.length > 0) ||
+      Boolean(turn.logic_card_json);
+
     messages.push({
       id: `a-${turn.request_id}`,
       role: "assistant",
@@ -201,7 +205,7 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
       createdAt: Number.isNaN(ts) ? Date.now() : ts,
       status,
       steps,
-      result: preview.rows,
+      result: hasResultTable ? preview.rows : undefined,
       logicCard: (turn.logic_card_json as ChatMessage["logicCard"]) ?? undefined,
       columnMeta: (preview.column_meta as ChatMessage["columnMeta"]) ?? undefined,
       warnings: (preview.warnings as ChatMessage["warnings"]) ?? undefined,
