@@ -112,14 +112,71 @@ def export_from_logs(
     return cases
 
 
+def export_from_langfuse(*, days: int = 7) -> list[dict[str, Any]]:
+    """从 Langfuse 拉取 score=0 的点踩 Trace，脱敏后转为候选回归用例模板"""
+    from app.conf.app_config import app_config
+
+    cfg = app_config.observability.langfuse
+    if not (cfg.enabled and cfg.public_key and cfg.secret_key):
+        return []
+    try:
+        from langfuse import Langfuse
+
+        client = Langfuse(
+            public_key=cfg.public_key,
+            secret_key=cfg.secret_key,
+            host=cfg.host or None,
+        )
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, days))
+        scores_page = client.fetch_scores(name="user_feedback", from_timestamp=cutoff)
+        score_items = getattr(scores_page, "data", None) or []
+        cases: list[dict[str, Any]] = []
+        idx = 1
+        for sc in score_items:
+            val = getattr(sc, "value", None)
+            if val != 0:
+                continue
+            tid = getattr(sc, "trace_id", None)
+            if not tid:
+                continue
+            trace_obj = client.fetch_trace(tid)
+            trace_data = getattr(trace_obj, "data", trace_obj)
+            user_input = getattr(trace_data, "input", "") or ""
+            output = getattr(trace_data, "output", None) or {}
+            pred_sql = output.get("sql", "") if isinstance(output, dict) else ""
+            comment = getattr(sc, "comment", "") or ""
+            cases.append(
+                {
+                    "id": f"bad-lf-{idx:03d}",
+                    "trace_id": str(tid),
+                    "query": mask_sensitive_text(str(user_input)),
+                    "predicted_sql": str(pred_sql),
+                    "feedback_comment": mask_sensitive_text(str(comment)),
+                    "expected_intent": "data_query",
+                    "golden_sql": "# TODO: 人工核对并填写正确 SQL",
+                }
+            )
+            idx += 1
+        return cases
+    except Exception:
+        return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export score=0 Bad Cases to YAML")
     parser.add_argument("--days", type=int, default=7)
+    parser.add_argument(
+        "--source", choices=["auto", "langfuse", "logs"], default="auto"
+    )
     parser.add_argument("--log-dir", type=str, default=str(DEFAULT_LOG_DIR))
     parser.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT))
     args = parser.parse_args(argv)
 
-    cases = export_from_logs(Path(args.log_dir), days=args.days)
+    cases: list[dict[str, Any]] = []
+    if args.source in ("auto", "langfuse"):
+        cases.extend(export_from_langfuse(days=args.days))
+    if args.source in ("auto", "logs") and (args.source == "logs" or not cases):
+        cases.extend(export_from_logs(Path(args.log_dir), days=args.days))
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {

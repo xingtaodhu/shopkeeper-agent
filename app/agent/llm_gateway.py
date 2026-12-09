@@ -361,7 +361,7 @@ class LLMGateway:
         self,
         *,
         tier: str,
-        call_fn: Callable[[Any, float], Any],
+        call_fn: Callable[[Any, float, ProviderEntry], Any],
         deadline: float | None = None,
         stream_writer: Callable[[Any], None] | None = None,
     ) -> Any:
@@ -387,7 +387,7 @@ class LLMGateway:
                 try:
                     async with self.semaphore:
                         result = await asyncio.wait_for(
-                            call_fn(model, timeout),
+                            call_fn(model, timeout, provider),
                             timeout=timeout,
                         )
                     provider.breaker.record_success()
@@ -443,7 +443,7 @@ class LLMGateway:
     ) -> str:
         """执行普通文本调用（含超时、退避、熔断与主备切换）"""
 
-        async def _call(model: Any, _timeout: float) -> str:
+        async def _call(model: Any, _timeout: float, _provider: ProviderEntry) -> str:
             config = {"callbacks": callbacks} if callbacks else None
             msg = await model.ainvoke(prompt_text, config=config)
             if isinstance(msg, BaseMessage):
@@ -556,14 +556,16 @@ class LLMGateway:
         3. 解析或校验失败自动携带报错信息做最多 1 次纠错重试
         4. 耗尽后抛出 LLMSchemaError 由调用节点执行分级安全降级
         """
-        mode = (
-            self.providers[0].config.structured_output_mode
-            or self.default_structured_output_mode
-        )
         config = {"callbacks": callbacks} if callbacks else None
 
         async def _call_once(prompt: str) -> Any:
-            async def _inner(model: Any, _timeout: float) -> Any:
+            async def _inner(
+                model: Any, _timeout: float, provider: ProviderEntry
+            ) -> Any:
+                mode = (
+                    provider.config.structured_output_mode
+                    or self.default_structured_output_mode
+                )
                 if not raw_text_mode and mode in ("function_calling", "json_schema"):
                     with_so = getattr(model, "with_structured_output", None)
                     if callable(with_so):

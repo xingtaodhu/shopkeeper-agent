@@ -2,16 +2,20 @@
 问数查询接口路由
 
 负责定义前端访问的 `/api/query`、`/api/query/{request_id}/cancel` 与 `/api/feedback` 接口，
-并在 `/api/query` 入口实施 `X-User-Id` 读取与同 `thread_id` 并发互斥保护（409 Conflict）。
+并在 `/api/query` 入口通过服务层实施 `X-User-Id` 校验与同 `thread_id` 并发互斥保护（409 Conflict）。
 """
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import StreamingResponse
 
-from app.api.dependencies import get_feedback_service, get_query_service
+from app.api.dependencies import (
+    get_feedback_service,
+    get_query_service,
+    resolve_user_id,
+)
 from app.api.schemas.query_schema import FeedbackSchema, QuerySchema
 from app.core.cancellation import cancellation_registry
 from app.core.context import request_id_ctx_var
@@ -27,12 +31,11 @@ async def query_handler(
     request: Request,
     query: QuerySchema,
     query_service: Annotated[QueryService, Depends(get_query_service)],
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+    user_id: Annotated[str, Depends(resolve_user_id)],
 ):
     """接收用户自然语言问题，并流式返回 LangGraph 工作流输出"""
 
     request_id = request_id_ctx_var.get()
-    user_id = (x_user_id or "").strip()[:64] or "anonymous"
     active_thread_id = query.thread_id or str(uuid.uuid4())
 
     if not thread_execution_guard.try_acquire(active_thread_id):
@@ -41,23 +44,16 @@ async def query_handler(
             detail="当前会话上一轮查询尚未完成，请等待结束或先停止后再继续提问",
         )
 
-    conv_repo = getattr(query_service, "conversation_repository", None)
-    if conv_repo is not None:
-        try:
-            existing_conv = await conv_repo.get_conversation(active_thread_id)
-            if existing_conv is not None and existing_conv["user_id"] != user_id:
-                thread_execution_guard.release(active_thread_id)
-                raise HTTPException(status_code=403, detail="无权访问该会话")
-            if await conv_repo.has_running_turn(active_thread_id):
-                thread_execution_guard.release(active_thread_id)
-                raise HTTPException(
-                    status_code=409,
-                    detail="当前会话上一轮查询尚未完成，请等待结束或先停止后再继续提问",
-                )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+    status = await query_service.ensure_thread_available(active_thread_id, user_id)
+    if status == "forbidden":
+        thread_execution_guard.release(active_thread_id)
+        raise HTTPException(status_code=403, detail="无权访问该会话")
+    if status == "conflict":
+        thread_execution_guard.release(active_thread_id)
+        raise HTTPException(
+            status_code=409,
+            detail="当前会话上一轮查询尚未完成，请等待结束或先停止后再继续提问",
+        )
 
     return StreamingResponse(
         query_service.query(

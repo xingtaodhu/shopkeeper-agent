@@ -5,21 +5,13 @@
 关键词扩展 -> Elasticsearch 全文检索 -> ValueInfo 去重
 """
 
-from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
-from app.agent.context import (
-    DataAgentContext,
-    get_llm_gateway,
-    get_request_deadline,
-    record_degraded_node,
-)
-from app.agent.llm_gateway import LLMAuthError, LLMGatewayError
-from app.agent.schemas import KeywordListSchema
+from app.agent.context import DataAgentContext
+from app.agent.nodes._recall_helper import extend_recall_keywords
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.entities.value_info import ValueInfo
-from app.prompt.prompt_loader import load_prompt
 
 
 async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]):
@@ -30,35 +22,15 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
-        query = state["query"]
-        base_keywords = list(state["keywords"])
-        value_es_repository = runtime.context["value_es_repository"]
-
-        prompt = PromptTemplate(
-            template=load_prompt("extend_keywords_for_value_recall"),
-            input_variables=["query"],
+        keywords = await extend_recall_keywords(
+            runtime=runtime,
+            prompt_name="extend_keywords_for_value_recall",
+            query=state["query"],
+            base_keywords=list(state["keywords"]),
+            node_name="recall_value",
+            label="字段取值",
         )
-        prompt_text = prompt.format(query=query)
-
-        gateway = get_llm_gateway(runtime)
-        deadline = get_request_deadline(runtime)
-        extended: list[str] = []
-        try:
-            res = await gateway.structured_invoke(
-                prompt_text,
-                KeywordListSchema,
-                tier="fast",
-                deadline=deadline,
-                stream_writer=writer,
-            )
-            extended = res.keywords
-        except LLMAuthError:
-            raise
-        except LLMGatewayError as exc:
-            logger.warning(f"字段取值关键词扩展降级，回退基础分词: {exc.detail}")
-            record_degraded_node(runtime, "recall_value")
-
-        keywords = list(dict.fromkeys([*base_keywords, *extended]))
+        value_es_repository = runtime.context["value_es_repository"]
 
         value_infos_map: dict[str, ValueInfo] = {}
         for keyword in keywords:

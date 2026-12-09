@@ -445,6 +445,23 @@ class MySQLCheckpointSaver(BaseCheckpointSaver[str]):
         factory = self._get_session_factory()
         async with factory() as session:
             rows = (await session.execute(text(sql), params)).fetchall()
+            writes_by_cid: dict[str, list[tuple[str, str, Any]]] = {}
+            for row in rows:
+                t_id, ns, c_id = row[0], row[1], row[2]
+                w_rows = (
+                    await session.execute(
+                        text(
+                            "SELECT task_id, channel, type, value FROM langgraph_checkpoint_writes "
+                            "WHERE thread_id = :t_id AND checkpoint_ns = :ns AND checkpoint_id = :c_id "
+                            "ORDER BY idx ASC"
+                        ),
+                        {"t_id": t_id, "ns": ns, "c_id": c_id},
+                    )
+                ).fetchall()
+                writes_by_cid[c_id] = [
+                    (wt, wc, self.serde.loads_typed((wtype, bytes(wval))))
+                    for wt, wc, wtype, wval in w_rows
+                ]
 
         for row in rows:
             t_id, ns, c_id, p_id, c_type, c_blob, m_type, m_blob = row
@@ -469,6 +486,7 @@ class MySQLCheckpointSaver(BaseCheckpointSaver[str]):
                     if p_id
                     else None
                 ),
+                pending_writes=writes_by_cid.get(c_id, []),
             )
 
     async def aput(

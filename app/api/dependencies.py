@@ -8,7 +8,7 @@ FastAPI 依赖组装
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Header
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +34,14 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 from app.services.conversation_service import ConversationService
 from app.services.feedback_service import FeedbackService
 from app.services.query_service import QueryService
+
+
+def resolve_user_id(
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+) -> str:
+    """从请求头解析并规范化用户标识（无登录态时回退 anonymous）"""
+    cleaned = (x_user_id or "").strip()
+    return cleaned[:64] if cleaned else "anonymous"
 
 
 async def get_meta_session():

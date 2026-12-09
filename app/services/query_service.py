@@ -102,6 +102,17 @@ class QueryService:
         except Exception:
             return
 
+    async def ensure_thread_available(self, thread_id: str, user_id: str) -> str | None:
+        """校验会话归属权与数据库侧运行态，返回冲突/无权原因（None 表示可放行）"""
+        if self.conversation_repository is None:
+            return None
+        existing_conv = await self.conversation_repository.get_conversation(thread_id)
+        if existing_conv is not None and existing_conv["user_id"] != user_id:
+            return "forbidden"
+        if await self.conversation_repository.has_running_turn(thread_id):
+            return "conflict"
+        return None
+
     async def _safe_persist_turn_update(self, request_id: str, **fields: Any) -> None:
         if self.conversation_repository is None:
             return

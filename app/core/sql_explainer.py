@@ -150,11 +150,28 @@ def _extract_metrics(
     stmt: exp.Expression,
     metric_infos: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    sql_cols = {c.name.lower() for c in stmt.find_all(exp.Column) if c.name}
+    sql_aliases = {
+        sel.alias.lower()
+        for sel in stmt.find_all(exp.Alias)
+        if getattr(sel, "alias", None)
+    }
+
     metrics: list[dict[str, Any]] = []
     seen: set[str] = set()
     for m in metric_infos:
         name = m.get("name")
         if not name or name in seen:
+            continue
+        rel_cols = [
+            str(rc).split(".")[-1].lower()
+            for rc in (m.get("relevant_columns") or [])
+            if rc
+        ]
+        aliases = {name.lower(), *(str(a).lower() for a in (m.get("alias") or []))}
+        # 仅当 SQL AST 实际引用了指标依赖列或别名时，才认定该指标在本次 SQL 中生效
+        used_in_sql = bool(set(rel_cols) & sql_cols) or bool(aliases & sql_aliases)
+        if metric_infos and rel_cols and not used_in_sql:
             continue
         seen.add(name)
         metrics.append(
@@ -255,18 +272,26 @@ def extract_sql_facts(
     limit_val: int | None = None
 
     if stmt is not None:
-        where_node = stmt.args.get("where")
-        if where_node is not None and where_node.this is not None:
-            where_sql_lower = where_node.this.sql(dialect="mysql").lower()
-            for pred in _split_and_predicates(where_node.this):
-                pred_sql = pred.sql(dialect="mysql")
-                pred_cols = {
-                    c.name.lower() for c in pred.find_all(exp.Column) if c.name
-                }
-                if pred_cols & _TIME_COLUMN_NAMES:
-                    time_parts.append(pred_sql)
-                else:
-                    filters.append(pred_sql)
+        where_clauses = list(stmt.find_all(exp.Where))
+        if where_clauses:
+            where_sql_lower = " ".join(
+                w.this.sql(dialect="mysql").lower()
+                for w in where_clauses
+                if w.this is not None
+            )
+            for where_node in where_clauses:
+                if where_node.this is None:
+                    continue
+                for pred in _split_and_predicates(where_node.this):
+                    pred_sql = pred.sql(dialect="mysql")
+                    pred_cols = {
+                        c.name.lower() for c in pred.find_all(exp.Column) if c.name
+                    }
+                    if pred_cols & _TIME_COLUMN_NAMES:
+                        if pred_sql not in time_parts:
+                            time_parts.append(pred_sql)
+                    elif pred_sql not in filters:
+                        filters.append(pred_sql)
 
         group_node = stmt.args.get("group")
         if group_node is not None:

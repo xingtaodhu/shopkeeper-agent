@@ -350,3 +350,32 @@ def test_sql_explainer_ast_fidelity_and_all_four_warnings():
         max_limit=1000,
     )
     assert any(w["code"] == "EMPTY" for w in empty_warnings)
+
+    # 场景4：CTE 中的 WHERE 条件应被抽取，且未在 SQL 中实际用到的指标不纳入 LogicCard.metrics
+    cte_sql = (
+        "WITH filtered AS ("
+        "SELECT region_id, order_amount FROM fact_order WHERE order_amount > 100"
+        ") SELECT region_id, SUM(order_amount) AS gmv FROM filtered GROUP BY region_id"
+    )
+    cte_card, _, _ = extract_sql_facts(
+        safe_sql=cte_sql,
+        query="查大额订单",
+        table_infos=table_infos,
+        metric_infos=[
+            {
+                "name": "GMV",
+                "description": "成交总额",
+                "relevant_columns": ["fact_order.order_amount"],
+                "alias": [],
+            },
+            {
+                "name": "AOV",
+                "description": "平均订单量",
+                "relevant_columns": ["fact_order.order_quantity"],
+                "alias": [],
+            },
+        ],
+        rows=[{"region_id": "R001", "gmv": 500.0}],
+    )
+    assert any("order_amount > 100" in f for f in cte_card["filters"])
+    assert [m["name"] for m in cte_card["metrics"]] == ["GMV"]

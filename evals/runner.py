@@ -26,7 +26,10 @@ import yaml
 from app.core.sql_explainer import extract_sql_facts
 from app.core.sql_security import SQLSecurityConfig, SQLSecurityGuard
 from evals.evaluators.diff_reporter import build_diff_report
-from evals.evaluators.faithfulness_eval import verify_summary_faithfulness
+from evals.evaluators.faithfulness_eval import (
+    judge_logic_card_consistency,
+    verify_summary_faithfulness,
+)
 from evals.evaluators.recall_eval import compute_recall
 from evals.evaluators.sql_equivalence import (
     compare_result_sets,
@@ -131,7 +134,9 @@ def _percentile(values: list[float], pct: float) -> float:
     return round(ordered[idx], 2)
 
 
-async def _run_offline_eval(dataset_choice: str) -> dict[str, Any]:
+async def _run_offline_eval(
+    dataset_choice: str, *, with_judge: bool = False
+) -> dict[str, Any]:
     conn = build_offline_dw_sqlite()
     guard = SQLSecurityGuard(SQLSecurityConfig(enforce_table_whitelist=False))
     meta_tables = _meta_tables_dict()
@@ -183,6 +188,17 @@ async def _run_offline_eval(dataset_choice: str) -> dict[str, Any]:
                     f"共返回 {len(rows)} 条记录。" if rows else "当前条件下无匹配记录。"
                 )
                 faith_ok, _ = verify_summary_faithfulness(summary_mock, rows)
+                judge_ok = True
+                if with_judge:
+                    from app.agent.llm import get_default_llm_gateway
+
+                    judge_res = await judge_logic_card_consistency(
+                        get_default_llm_gateway(),
+                        safe_sql=validated.safe_sql,
+                        logic_card=card,
+                        summary_text=summary_mock,
+                    )
+                    judge_ok = bool(judge_res.get("consistent", True))
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 latencies_ms.append(elapsed_ms)
 
@@ -195,19 +211,21 @@ async def _run_offline_eval(dataset_choice: str) -> dict[str, Any]:
                 table_recalls.append(t_recall)
                 metric_recalls.append(m_recall)
                 faithfulness_total += 1
-                if faith_ok:
+                if faith_ok and judge_ok:
                     faithfulness_hits += 1
 
                 case_results.append(
                     {
                         "id": case["id"],
                         "dataset": "single_turn",
-                        "passed": bool(ex_ok and faith_ok and card["source_tables"]),
+                        "passed": bool(
+                            ex_ok and faith_ok and judge_ok and card["source_tables"]
+                        ),
                         "ex_ok": ex_ok,
                         "ex_reason": ex_reason,
                         "table_recall": t_recall,
                         "metric_recall": m_recall,
-                        "faithfulness_ok": faith_ok,
+                        "faithfulness_ok": faith_ok and judge_ok,
                         "duration_ms": round(elapsed_ms, 2),
                     }
                 )
@@ -354,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
             "请使用 --mode offline 运行本地可复现黄金集验证。"
         )
 
-    report = asyncio.run(_run_offline_eval(args.dataset))
+    report = asyncio.run(_run_offline_eval(args.dataset, with_judge=args.with_judge))
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

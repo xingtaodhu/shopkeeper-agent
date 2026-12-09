@@ -23,7 +23,9 @@ async def clarify_intent(state: DataAgentState, runtime: Runtime[DataAgentContex
         "max_clarification_rounds", app_config.intent.max_clarification_rounds
     )
     current_round = state.get("clarification_round", 0) + 1
-    question = state.get("clarification_question") or "请补充您的具体统计口径或查询维度："
+    question = (
+        state.get("clarification_question") or "请补充您的具体统计口径或查询维度："
+    )
     options = state.get("clarification_options") or []
     source = state.get("clarification_source") or "pre_intent"
 

@@ -41,7 +41,9 @@ async def handle_reject(state: DataAgentState, runtime: Runtime[DataAgentContext
     writer({"type": "progress", "step": step, "status": "running"})
 
     reason = state.get("intent_reason") or "out_of_scope"
-    message = state.get("direct_response") or "抱歉，该问题暂不支持或超出当前数仓数据范围。"
+    message = (
+        state.get("direct_response") or "抱歉，该问题暂不支持或超出当前数仓数据范围。"
+    )
     suggestions = state.get("suggestions") or [
         "统计华北地区的销售总额",
         "查询各商品品类的销量和销售额",
