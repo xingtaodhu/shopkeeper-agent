@@ -1,24 +1,45 @@
 /**
  * 前端应用主组件
- * 负责聊天会话状态、HITL 澄清恢复、SSE 事件消费、诊断面板与反馈提交
+ * 负责多会话侧边栏管理、页面刷新恢复、HITL 澄清恢复、SSE 事件消费、诊断面板与反馈提交
  */
 import {
   Activity,
   BarChart3,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Eraser,
   History,
   Leaf,
+  MessageSquare,
   MessageSquarePlus,
+  Pencil,
   Server,
+  Trash2,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./components/Composer";
 import { EmptyState } from "./components/EmptyState";
 import { MessageBubble } from "./components/MessageBubble";
-import { cancelQuery, streamQuery, submitFeedback, type QueryRequest } from "./lib/agentApi";
-import { applyAgentEvent } from "./lib/agentReducer";
+import {
+  cancelQuery,
+  deleteConversation,
+  getConversationTurns,
+  listConversations,
+  renameConversation,
+  streamQuery,
+  submitFeedback,
+  type QueryRequest,
+} from "./lib/agentApi";
+import { applyAgentEvent, hydrateMessagesFromTurns } from "./lib/agentReducer";
 import { cn } from "./lib/format";
-import type { AgentEvent, ChatMessage, PendingClarification } from "./types/agent";
+import type {
+  AgentEvent,
+  ChatMessage,
+  ConversationSummary,
+  PendingClarification,
+} from "./types/agent";
 
 const examples = [
   "统计 2025 年第一季度各大区的 GMV，并按 GMV 从高到低排序",
@@ -28,6 +49,7 @@ const examples = [
 ];
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "Vite /api proxy";
+const ACTIVE_THREAD_STORAGE_KEY = "shopkeeper_active_thread_id";
 
 function makeId() {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -38,6 +60,17 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [activeController, setActiveController] = useState<AbortController | null>(null);
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_THREAD_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [examplesOpen, setExamplesOpen] = useState(false);
   const [pendingClarification, setPendingClarification] =
     useState<PendingClarification | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -52,6 +85,53 @@ export default function App() {
     [messages],
   );
 
+  const persistActiveThread = useCallback((threadId: string | null) => {
+    setActiveThreadId(threadId);
+    try {
+      if (threadId) {
+        window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, threadId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const refreshConversations = useCallback(async () => {
+    try {
+      const items = await listConversations();
+      setConversations(items);
+    } catch {
+      // 后端不可达或未开启会话列表时静默降级
+    }
+  }, []);
+
+  const loadConversation = useCallback(
+    async (threadId: string) => {
+      if (isStreaming) return;
+      try {
+        const turns = await getConversationTurns(threadId);
+        const hydrated = hydrateMessagesFromTurns(turns);
+        setMessages(hydrated.messages);
+        setPendingClarification(hydrated.pendingClarification);
+        persistActiveThread(threadId);
+      } catch {
+        persistActiveThread(null);
+      }
+    },
+    [isStreaming, persistActiveThread],
+  );
+
+  useEffect(() => {
+    void refreshConversations();
+    if (activeThreadId) {
+      void loadConversation(activeThreadId);
+    }
+    // 仅在首次挂载时自动恢复会话
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -62,12 +142,15 @@ export default function App() {
   const startQuery = async (
     rawQuery = draft,
     clarifyOverride?: { threadId: string },
+    threadOverride?: string | null,
   ) => {
     const query = rawQuery.trim();
     if (!query || isStreaming) return;
 
     const resumeThreadId = clarifyOverride?.threadId ?? pendingClarification?.threadId;
     const isClarificationReply = Boolean(resumeThreadId);
+    const targetThreadId =
+      resumeThreadId ?? (threadOverride !== undefined ? threadOverride : activeThreadId);
 
     const userMessage: ChatMessage = {
       id: makeId(),
@@ -97,6 +180,9 @@ export default function App() {
     const onEvent = (event: AgentEvent) => {
       if (event.type === "meta") {
         setActiveRequestId(event.request_id);
+        if (event.thread_id) {
+          persistActiveThread(event.thread_id);
+        }
       }
       if (event.type === "clarify") {
         setPendingClarification({
@@ -117,7 +203,9 @@ export default function App() {
     try {
       const requestPayload: QueryRequest = isClarificationReply
         ? { query, thread_id: resumeThreadId, is_clarification_reply: true }
-        : { query };
+        : targetThreadId
+          ? { query, thread_id: targetThreadId }
+          : { query };
 
       await streamQuery(requestPayload, { signal: controller.signal, onEvent });
       setMessages((current) =>
@@ -149,6 +237,7 @@ export default function App() {
     } finally {
       setActiveController(null);
       setActiveRequestId(null);
+      void refreshConversations();
     }
   };
 
@@ -185,6 +274,32 @@ export default function App() {
     setMessages([]);
     setDraft("");
     setPendingClarification(null);
+    persistActiveThread(null);
+  };
+
+  const handleRenameSubmit = async (threadId: string) => {
+    const nextTitle = editingTitle.trim();
+    setEditingThreadId(null);
+    if (!nextTitle) return;
+    try {
+      await renameConversation(threadId, nextTitle);
+      await refreshConversations();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteConversation = async (threadId: string) => {
+    if (isStreaming) return;
+    try {
+      await deleteConversation(threadId);
+      if (activeThreadId === threadId) {
+        clearConversation();
+      }
+      await refreshConversations();
+    } catch {
+      // ignore
+    }
   };
 
   return (
@@ -220,24 +335,139 @@ export default function App() {
             <section>
               <div className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-[0.16em] text-ink/45">
                 <History className="h-3.5 w-3.5" aria-hidden="true" />
-                样例
+                历史会话
               </div>
-              <div className="space-y-2">
-                {examples.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={() => {
-                      setPendingClarification(null);
-                      void startQuery(example);
-                    }}
-                    className="w-full border border-ink/10 bg-white/42 px-3 py-3 text-left text-sm leading-5 text-ink/75 transition hover:border-moss/35 hover:bg-white/75 disabled:cursor-not-allowed disabled:opacity-55"
-                  >
-                    {example}
-                  </button>
-                ))}
-              </div>
+              {conversations.length === 0 ? (
+                <div className="border border-dashed border-ink/10 px-3 py-3 text-xs text-ink/45">
+                  暂无历史记录，发起提问后将自动保存。
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {conversations.map((conv) => {
+                    const isActive = conv.thread_id === activeThreadId;
+                    const isEditing = editingThreadId === conv.thread_id;
+                    return (
+                      <div
+                        key={conv.thread_id}
+                        className={cn(
+                          "group flex items-center justify-between gap-1 border px-2.5 py-2 text-sm transition",
+                          isActive
+                            ? "border-moss bg-white/85 font-medium text-ink"
+                            : "border-ink/10 bg-white/40 text-ink/75 hover:border-moss/35 hover:bg-white/70",
+                        )}
+                      >
+                        {isEditing ? (
+                          <div className="flex flex-1 items-center gap-1">
+                            <input
+                              type="text"
+                              value={editingTitle}
+                              onChange={(e) => setEditingTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  void handleRenameSubmit(conv.thread_id);
+                                } else if (e.key === "Escape") {
+                                  setEditingThreadId(null);
+                                }
+                              }}
+                              autoFocus
+                              className="min-w-0 flex-1 border border-ink/20 bg-white px-1.5 py-0.5 text-xs outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleRenameSubmit(conv.thread_id)}
+                              className="p-0.5 text-moss hover:text-ink"
+                              aria-label="确认重命名"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingThreadId(null)}
+                              className="p-0.5 text-ink/45 hover:text-ink"
+                              aria-label="取消重命名"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isStreaming}
+                              onClick={() => void loadConversation(conv.thread_id)}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed"
+                            >
+                              <MessageSquare
+                                className="h-3.5 w-3.5 shrink-0 text-ink/45"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{conv.title}</span>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                              <button
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => {
+                                  setEditingThreadId(conv.thread_id);
+                                  setEditingTitle(conv.title);
+                                }}
+                                className="p-1 text-ink/45 hover:text-ink"
+                                title="重命名"
+                                aria-label="重命名"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => void handleDeleteConversation(conv.thread_id)}
+                                className="p-1 text-ink/45 hover:text-tomato"
+                                title="删除"
+                                aria-label="删除"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <button
+                type="button"
+                onClick={() => setExamplesOpen((v) => !v)}
+                className="mb-2 flex w-full items-center justify-between px-1 text-xs font-semibold uppercase tracking-[0.16em] text-ink/45 hover:text-ink/75"
+              >
+                <span>问数样例</span>
+                {examplesOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+              {examplesOpen && (
+                <div className="space-y-2">
+                  {examples.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => {
+                        setPendingClarification(null);
+                        void startQuery(example, undefined, null);
+                      }}
+                      className="w-full border border-ink/10 bg-white/42 px-3 py-2.5 text-left text-xs leading-5 text-ink/75 transition hover:border-moss/35 hover:bg-white/75 disabled:cursor-not-allowed disabled:opacity-55"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
 

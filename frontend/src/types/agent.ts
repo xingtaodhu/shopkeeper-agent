@@ -39,6 +39,16 @@ export type CancelledEvent = {
   trace?: TraceInfo;
 };
 
+export type SummaryDeltaEvent = {
+  type: "summary_delta";
+  delta: string;
+};
+
+export type SummaryDoneEvent = {
+  type: "summary_done";
+  summary: string;
+};
+
 export type StatusNoticeEvent = {
   type: "status_notice";
   message: string;
@@ -93,6 +103,8 @@ export type ErrorEvent = {
 export type AgentEvent =
   | MetaEvent
   | CancelledEvent
+  | SummaryDeltaEvent
+  | SummaryDoneEvent
   | StatusNoticeEvent
   | ProgressEvent
   | ClarifyEvent
@@ -139,6 +151,7 @@ export type ChatMessage = {
   status?: "streaming" | "clarifying" | "done" | "cancelled" | "error";
   steps?: StepState[];
   result?: unknown;
+  summaryText?: string;
   statusNotice?: string;
   error?: string;
   errorCategory?: string;
@@ -147,4 +160,47 @@ export type ChatMessage = {
   suggestions?: string[];
   trace?: TraceInfo;
   feedback?: FeedbackState;
+};
+
+export type ConversationSummary = {
+  thread_id: string;
+  user_id: string;
+  title: string;
+  last_intent?: string | null;
+  turn_count: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type ConversationTurnRecord = {
+  id: number;
+  thread_id: string;
+  request_id: string;
+  trace_id: string;
+  turn_index: number;
+  user_query: string;
+  rewritten_query?: string | null;
+  intent?: string | null;
+  status: string;
+  final_sql?: string | null;
+  logic_card_json?: Record<string, unknown> | null;
+  summary_text?: string | null;
+  result_preview_json?: {
+    rows?: unknown[];
+    column_meta?: unknown[];
+    warnings?: unknown[];
+    clarify?: ClarifyEvent | null;
+    message?: string | null;
+    reject_reason?: string | null;
+    suggestions?: string[];
+  } | null;
+  steps_json?: Array<{
+    step: string;
+    status: ProgressStatus;
+    duration_ms?: number;
+  }> | null;
+  trace_json?: TraceInfo | null;
+  feedback_score?: 0 | 1 | null;
+  feedback_comment?: string | null;
+  created_at?: string | null;
 };

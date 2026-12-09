@@ -1,8 +1,9 @@
 """
-前置意图识别节点
+前置意图识别与多轮上下文改写节点
 
-在关键词抽取与三路召回之前，结合动态元数据能力摘要判断用户意图：
-- data_query: 进入问数召回链路
+在关键词抽取与三路召回之前，结合动态元数据能力摘要与最近有效历史轮次判断用户意图：
+- data_query: 进入问数召回链路（含改条件/加维度自包含改写）
+- analyze_previous: 直走基于上轮结果的快路径解读，不重复查数仓
 - clarify: 进入 HITL 澄清中断节点
 - chat_or_help: 直接友好介绍能力边界与推荐示例
 - out_of_scope: 礼貌拒答（闲聊或越界写操作）
@@ -27,7 +28,7 @@ from app.prompt.prompt_loader import load_prompt
 
 
 async def recognize_intent(state: DataAgentState, runtime: Runtime[DataAgentContext]):
-    """识别用户问题意图并写入路由所需状态字段"""
+    """识别用户问题意图、执行多轮上下文改写并写入路由所需状态字段"""
 
     step = "意图识别"
     writer = runtime.stream_writer
@@ -38,6 +39,8 @@ async def recognize_intent(state: DataAgentState, runtime: Runtime[DataAgentCont
         original_query = state.get("original_query") or query
         clarification_history = state.get("clarification_history") or []
         clarification_round = state.get("clarification_round", 0)
+        conversation_history = state.get("conversation_history") or []
+        previous_result_rows = state.get("previous_result_rows")
         max_rounds = (runtime.context or {}).get(
             "max_clarification_rounds", app_config.intent.max_clarification_rounds
         )
@@ -49,14 +52,35 @@ async def recognize_intent(state: DataAgentState, runtime: Runtime[DataAgentCont
             "查询各商品品类的销量和销售额",
         ]
 
+        # 精简历史摘要传入提示词，不暴露过多冗长行
+        history_summary = [
+            {
+                "turn": h.get("turn_index"),
+                "query": h.get("rewritten_query") or h.get("user_query"),
+                "sql": h.get("sql"),
+                "row_count": h.get("row_count"),
+            }
+            for h in conversation_history
+        ]
+
         prompt = PromptTemplate(
             template=load_prompt("recognize_intent"),
-            input_variables=["capability_summary", "clarification_history", "query"],
+            input_variables=[
+                "capability_summary",
+                "conversation_history",
+                "clarification_history",
+                "query",
+            ],
         )
         prompt_text = prompt.format(
             capability_summary=yaml.dump(
                 capability_summary, allow_unicode=True, sort_keys=False
             ),
+            conversation_history=yaml.dump(
+                history_summary, allow_unicode=True, sort_keys=False
+            )
+            if history_summary
+            else "无",
             clarification_history=yaml.dump(
                 clarification_history, allow_unicode=True, sort_keys=False
             )
@@ -83,6 +107,9 @@ async def recognize_intent(state: DataAgentState, runtime: Runtime[DataAgentCont
             decision = IntentDecisionSchema(intent="data_query", rewritten_query=query)
 
         intent = decision.intent
+        # 仅当上一轮确实存在可用结果集时才允许走 analyze_previous 快路径
+        if intent == "analyze_previous" and previous_result_rows is None:
+            intent = "data_query"
 
         # 超过最大澄清轮次时禁止继续澄清，转入礼貌终止
         if intent == "clarify" and clarification_round >= max_rounds:

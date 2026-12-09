@@ -20,7 +20,11 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.agent.llm_gateway import CircuitBreaker, LLMGateway, ProviderEntry
-from app.api.dependencies import get_query_service
+from app.api.dependencies import (
+    get_conversation_service,
+    get_feedback_service,
+    get_query_service,
+)
 from app.conf.app_config import (
     CircuitBreakerConfig,
     LLMProviderConfig,
@@ -29,6 +33,14 @@ from app.conf.app_config import (
 )
 from app.core.sql_security import SQLSecurityGuard
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
+from app.repositories.mysql.meta.conversation_repository import (
+    InMemoryConversationRepository,
+)
+from app.services.conversation_service import (
+    ConversationService,
+    thread_execution_guard,
+)
+from app.services.feedback_service import FeedbackService
 from app.services.query_service import QueryService
 from main import app
 from tests.test_intent_and_observability import (
@@ -125,6 +137,7 @@ def _mount_gateway_service(
     gateway: LLMGateway,
     dw_repo: FakeDWRepository | None = None,
     sink: InMemoryObservabilitySink | None = None,
+    conv_repo: InMemoryConversationRepository | None = None,
 ):
     meta_repo = FakeMetaRepository()
     dw = dw_repo or FakeDWRepository()
@@ -133,6 +146,7 @@ def _mount_gateway_service(
     es_repo = FakeValueESRepository()
     embedding = FakeBatchEmbeddingClient()
     obs = sink or InMemoryObservabilitySink()
+    repo = conv_repo or InMemoryConversationRepository()
 
     def _override():
         return QueryService(
@@ -144,14 +158,22 @@ def _mount_gateway_service(
             value_es_repository=es_repo,
             llm_gateway=gateway,
             observability_sink=obs,
+            conversation_repository=repo,
         )
 
     app.dependency_overrides[get_query_service] = _override
+    app.dependency_overrides[get_conversation_service] = lambda: ConversationService(
+        repository=repo
+    )
+    app.dependency_overrides[get_feedback_service] = lambda: FeedbackService(
+        observability_sink=obs, conversation_repository=repo
+    )
     return {
         "meta_repo": meta_repo,
         "dw_repo": dw,
         "embedding": embedding,
         "sink": obs,
+        "conv_repo": repo,
     }
 
 
@@ -449,3 +471,231 @@ async def test_cancel_during_slow_dw_sql_triggers_mysql_kill_query():
     assert kill_queries[0][1]["conn_id"] == 98765
     assert main_session.rolled_back is True
     assert sink.finalized_traces[-1]["outcome"] == "cancelled"
+
+
+# =============================================================================
+# Ticket 03: 多轮连续追问、双路由、持久化恢复、用户隔离与并发互斥
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_multiturn_rewrite_analyze_previous_and_history_restoration():
+    conv_repo = InMemoryConversationRepository()
+    captured_intent_prompts: list[str] = []
+    captured_sql_prompts: list[str] = []
+
+    def _intent_handler(prompt: str) -> str:
+        captured_intent_prompts.append(prompt)
+        user_section = prompt.split("【意图分类与多轮双路由规则】：")[0].split("【当前用户问题】：")[-1]
+        if "换成华东" in user_section:
+            assert "SELECT region_name" in prompt  # 上轮 SQL 已注入历史摘要
+            return json.dumps(
+                {
+                    "intent": "data_query",
+                    "rewritten_query": "统计华东地区的销售总额",
+                }
+            )
+        if "第一名占比" in user_section:
+            return json.dumps({"intent": "analyze_previous"})
+        return json.dumps({"intent": "data_query"})
+
+    def _sql_handler(prompt: str) -> str:
+        captured_sql_prompts.append(prompt)
+        user_q = prompt.split("用户查询如下：")[-1]
+        if "华东" in user_q:
+            assert "上一轮参考 SQL" in prompt
+            return "SELECT region_name, SUM(order_amount) AS gmv FROM fact_order WHERE region_name = '华东' GROUP BY region_name"
+        return "SELECT region_name, SUM(order_amount) AS gmv FROM fact_order GROUP BY region_name"
+
+    llm = RaisingScriptedLLM(
+        handlers=[
+            ("意图识别", _intent_handler),
+            ("字段语义", json.dumps(["order_amount", "region_name"])),
+            ("指标概念", json.dumps(["GMV"])),
+            ("字段值层面", json.dumps(["华东"])),
+            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"], "dim_region": ["region_name"]})),
+            ("候选指标信息", json.dumps(["GMV"])),
+            ("数据边界核查", json.dumps({"action": "proceed"})),
+            ("资深的数据库专家", _sql_handler),
+            ("上一轮查询结果", "第一名华北占比为 100.0%，销售总额为 12,800 元。"),
+        ]
+    )
+    dw_repo = FakeDWRepository(rows=[{"region_name": "华北", "gmv": 12800.0}])
+    _mount_gateway_service(
+        gateway=LLMGateway.from_model(llm),
+        dw_repo=dw_repo,
+        conv_repo=conv_repo,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        headers = {"X-User-Id": "alice"}
+        # 第 1 轮：初始问数
+        r1 = await client.post(
+            "/api/query",
+            json={"query": "统计各大区的销售总额", "thread_id": "th-multi-1"},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+        e1 = parse_sse_events(r1.text)
+        t1 = [e for e in e1 if e.get("type") == "trace"][0]
+        assert len(dw_repo.executed_sqls) == 1
+
+        # 提交反馈并验证刷新恢复
+        fb = await client.post(
+            "/api/feedback",
+            json={"trace_id": t1["trace_id"], "thread_id": "th-multi-1", "score": 1},
+            headers=headers,
+        )
+        assert fb.status_code == 200
+
+        # 第 2 轮：纯解读快路径（不查数仓）
+        r2 = await client.post(
+            "/api/query",
+            json={"query": "第一名占比多少", "thread_id": "th-multi-1"},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        e2 = parse_sse_events(r2.text)
+        assert any(e.get("type") == "answer" and "100.0%" in e["message"] for e in e2)
+        assert len(dw_repo.executed_sqls) == 1  # 快路径未再执行 DW SQL
+
+        # 第 3 轮：改条件追问（走完整召回并引用上轮 SQL）
+        r3 = await client.post(
+            "/api/query",
+            json={"query": "换成华东呢", "thread_id": "th-multi-1"},
+            headers=headers,
+        )
+        assert r3.status_code == 200
+        assert len(dw_repo.executed_sqls) == 2
+        assert len(captured_sql_prompts) == 2
+
+        # 验证会话列表、轮次恢复与反馈持久化
+        conv_list = await client.get("/api/conversations", headers=headers)
+        assert conv_list.status_code == 200
+        assert len(conv_list.json()["items"]) == 1
+
+        turns_resp = await client.get(
+            "/api/conversations/th-multi-1/turns", headers=headers
+        )
+        assert turns_resp.status_code == 200
+        turns = turns_resp.json()["turns"]
+        assert len(turns) == 3
+        assert turns[0]["feedback_score"] == 1
+
+        # 验证 X-User-Id 隔离（bob 看不到 alice 的会话，也无法重命名或删除）
+        bob_headers = {"X-User-Id": "bob"}
+        bob_list = await client.get("/api/conversations", headers=bob_headers)
+        assert bob_list.json()["items"] == []
+        assert (
+            await client.get("/api/conversations/th-multi-1/turns", headers=bob_headers)
+        ).status_code == 404
+        assert (
+            await client.patch(
+                "/api/conversations/th-multi-1",
+                json={"title": "hijack"},
+                headers=bob_headers,
+            )
+        ).status_code == 404
+        assert (
+            await client.delete("/api/conversations/th-multi-1", headers=bob_headers)
+        ).status_code == 404
+
+        # alice 可以正常重命名和删除
+        ren = await client.patch(
+            "/api/conversations/th-multi-1",
+            json={"title": "华东大区销售复盘"},
+            headers=headers,
+        )
+        assert ren.status_code == 200
+        assert ren.json()["title"] == "华东大区销售复盘"
+        d = await client.delete("/api/conversations/th-multi-1", headers=headers)
+        assert d.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_cancelled_turn_does_not_pollute_context_and_concurrent_thread_returns_409():
+    conv_repo = InMemoryConversationRepository()
+    in_slow_query = asyncio.Event()
+    prompts_seen: list[str] = []
+
+    class MultiScenarioLLM(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "multi-scenario-llm"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise NotImplementedError
+
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            prompt = "\n".join(str(m.content) for m in messages)
+            if "意图识别" in prompt:
+                prompts_seen.append(prompt)
+                if "被取消的问题" in prompt:
+                    in_slow_query.set()
+                    await asyncio.sleep(10)
+                return ChatResult(
+                    generations=[
+                        ChatGeneration(
+                            message=AIMessage(content=json.dumps({"intent": "data_query"}))
+                        )
+                    ]
+                )
+            if "字段语义" in prompt:
+                content = json.dumps(["order_amount"])
+            elif "指标概念" in prompt:
+                content = json.dumps(["GMV"])
+            elif "字段值层面" in prompt:
+                content = json.dumps([])
+            elif "候选表及字段信息" in prompt:
+                content = json.dumps({"fact_order": ["order_amount"]})
+            elif "候选指标信息" in prompt:
+                content = json.dumps(["GMV"])
+            elif "数据边界核查" in prompt:
+                content = json.dumps({"action": "proceed"})
+            else:
+                content = "SELECT SUM(order_amount) AS gmv FROM fact_order"
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
+
+    _mount_gateway_service(
+        gateway=LLMGateway.from_model(MultiScenarioLLM(), fast_timeout_sec=15.0),
+        conv_repo=conv_repo,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        req_id = "cancel-isolation-req"
+        t_slow = asyncio.create_task(
+            client.post(
+                "/api/query",
+                json={"query": "被取消的问题", "thread_id": "th-iso-1"},
+                headers={"X-Request-ID": req_id, "X-User-Id": "u1"},
+            )
+        )
+        await in_slow_query.wait()
+
+        # 并发请求同一 thread_id 必须返回 409 Conflict
+        conflict_resp = await client.post(
+            "/api/query",
+            json={"query": "并发插队问题", "thread_id": "th-iso-1"},
+            headers={"X-User-Id": "u1"},
+        )
+        assert conflict_resp.status_code == 409
+
+        # 取消慢请求
+        await client.post(f"/api/query/{req_id}/cancel")
+        await t_slow
+
+        # 确保锁已释放，发起正常新提问，且上下文中绝不包含“被取消的问题”
+        assert not thread_execution_guard.is_active("th-iso-1")
+        ok_resp = await client.post(
+            "/api/query",
+            json={"query": "正常的销售总额查询", "thread_id": "th-iso-1"},
+            headers={"X-User-Id": "u1"},
+        )
+        assert ok_resp.status_code == 200
+        assert "被取消的问题" not in prompts_seen[-1]
+        turns = await conv_repo.list_turns("th-iso-1")
+        assert [t["status"] for t in turns] == ["cancelled", "succeeded"]

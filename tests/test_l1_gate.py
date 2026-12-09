@@ -14,6 +14,7 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
+from app.agent.checkpointer import MySQLCheckpointSaver
 from app.agent.llm_gateway import CircuitBreaker, embed_texts_batched
 from app.agent.schemas import (
     FilteredMetricsSchema,
@@ -24,6 +25,7 @@ from app.agent.schemas import (
     SufficiencySchema,
 )
 from app.core.cancellation import RequestCancellationRegistry
+from app.repositories.mysql.meta.conversation_repository import to_json_safe
 
 
 def test_schemas_domain_validation_and_fence_stripping():
@@ -148,3 +150,102 @@ async def test_cancellation_registry_tracks_and_cancels_task():
     reg.unregister("req-1")
     assert reg.get("req-1") is None
     assert reg.cancel("missing") is False
+
+
+@pytest.mark.asyncio
+async def test_mysql_checkpoint_saver_roundtrip_and_json_safe():
+    import sqlite3
+    from contextlib import asynccontextmanager
+    from datetime import date
+    from decimal import Decimal
+
+    assert to_json_safe({"a": Decimal("12.50"), "d": date(2025, 1, 1)}) == {
+        "a": 12.5,
+        "d": "2025-01-01",
+    }
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        """
+        CREATE TABLE langgraph_checkpoints (
+            thread_id TEXT NOT NULL,
+            checkpoint_ns TEXT NOT NULL DEFAULT '',
+            checkpoint_id TEXT NOT NULL,
+            parent_checkpoint_id TEXT,
+            type TEXT,
+            checkpoint BLOB NOT NULL,
+            metadata_type TEXT,
+            metadata BLOB,
+            PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE langgraph_checkpoint_writes (
+            thread_id TEXT NOT NULL,
+            checkpoint_ns TEXT NOT NULL DEFAULT '',
+            checkpoint_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            idx INTEGER NOT NULL,
+            channel TEXT NOT NULL,
+            type TEXT,
+            value BLOB NOT NULL,
+            task_path TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+        )
+        """
+    )
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakeAsyncSession:
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, stmt, params=None):
+            sql = str(stmt)
+            # 将 :param 转换为 sqlite :param 命名占位符
+            cur = conn.execute(sql, params or {})
+            if sql.lstrip().upper().startswith("SELECT"):
+                return _FakeResult(cur.fetchall())
+            conn.commit()
+            return _FakeResult([])
+
+    @asynccontextmanager
+    async def _session_factory():
+        yield _FakeAsyncSession()
+
+    saver = MySQLCheckpointSaver(session_factory=_session_factory)
+    cfg = {"configurable": {"thread_id": "t-mysql-1", "checkpoint_ns": ""}}
+    ckpt = {
+        "v": 1,
+        "id": "ckpt-001",
+        "ts": "2025-01-01T00:00:00Z",
+        "channel_values": {"query": "统计销售额"},
+        "channel_versions": {},
+        "versions_seen": {},
+    }
+    saved_cfg = await saver.aput(cfg, ckpt, {"source": "loop", "step": 1}, {})
+    await saver.aput_writes(saved_cfg, [("messages", "hello")], task_id="task-1")
+
+    loaded = await saver.aget_tuple(cfg)
+    assert loaded is not None
+    assert loaded.checkpoint["id"] == "ckpt-001"
+    assert loaded.pending_writes[0][2] == "hello"
+
+    items = [item async for item in saver.alist(cfg)]
+    assert len(items) == 1
+
+    await saver.adelete_thread("t-mysql-1")
+    assert await saver.aget_tuple(cfg) is None
+    conn.close()

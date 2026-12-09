@@ -35,6 +35,21 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         date_info = state["date_info"]
         db_info = state["db_info"]
         query = state["query"]
+        previous_sql = state.get("previous_sql")
+        previous_metrics = state.get("previous_metrics") or []
+
+        previous_context_block = ""
+        if previous_sql:
+            metrics_line = (
+                f"上一轮使用的指标口径：{', '.join(previous_metrics)}\n"
+                if previous_metrics
+                else ""
+            )
+            previous_context_block = (
+                "\n【多轮追问参考（若本轮为改条件/加维度追问，请保持指标计算口径一致）】\n"
+                f"{metrics_line}"
+                f"上一轮参考 SQL：{previous_sql}\n"
+            )
 
         prompt = PromptTemplate(
             template=load_prompt("generate_sql"),
@@ -53,6 +68,8 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
             db_info=yaml.dump(db_info, allow_unicode=True, sort_keys=False),
             query=query,
         )
+        if previous_context_block:
+            prompt_text = f"{prompt_text}\n{previous_context_block}"
 
         gateway = get_llm_gateway(runtime)
         deadline = get_request_deadline(runtime)
