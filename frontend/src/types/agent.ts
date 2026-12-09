@@ -25,6 +25,20 @@ export type TraceInfo = {
   langfuse_url?: string | null;
 };
 
+export type MetaEvent = {
+  type: "meta";
+  request_id: string;
+  thread_id: string;
+};
+
+export type CancelledEvent = {
+  type: "cancelled";
+  request_id?: string;
+  thread_id?: string;
+  message: string;
+  trace?: TraceInfo;
+};
+
 export type StatusNoticeEvent = {
   type: "status_notice";
   message: string;
@@ -77,6 +91,8 @@ export type ErrorEvent = {
 };
 
 export type AgentEvent =
+  | MetaEvent
+  | CancelledEvent
   | StatusNoticeEvent
   | ProgressEvent
   | ClarifyEvent
@@ -120,7 +136,7 @@ export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   createdAt: number;
-  status?: "streaming" | "clarifying" | "done" | "error";
+  status?: "streaming" | "clarifying" | "done" | "cancelled" | "error";
   steps?: StepState[];
   result?: unknown;
   statusNotice?: string;

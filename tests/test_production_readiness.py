@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -21,7 +25,10 @@ from app.conf.app_config import (
     CircuitBreakerConfig,
     LLMProviderConfig,
     LLMTimeoutConfig,
+    SQLSecurityConfig,
 )
+from app.core.sql_security import SQLSecurityGuard
+from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.services.query_service import QueryService
 from main import app
 from tests.test_intent_and_observability import (
@@ -287,3 +294,158 @@ async def test_gateway_401_fails_fast_without_retry():
     assert len(errors) == 1
     assert errors[0]["error_category"] == "auth_or_bad_request"
     assert calls["n"] == 1
+
+
+# =============================================================================
+# Ticket 02: 全链路前后端真中断取消（含 MySQL KILL QUERY 与观测隔离）
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_explicit_cancel_aborts_slow_llm_and_records_cancelled_outcome():
+    in_llm = asyncio.Event()
+    subsequent_called = {"v": False}
+
+    class SlowFakeLLM(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "slow-fake-llm"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise NotImplementedError
+
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            prompt = "\n".join(str(m.content) for m in messages)
+            if "意图识别" in prompt:
+                in_llm.set()
+                await asyncio.sleep(10)
+            subsequent_called["v"] = True
+            return ChatResult(
+                generations=[ChatGeneration(message=AIMessage(content="{}"))]
+            )
+
+    sink = InMemoryObservabilitySink()
+    gw = LLMGateway.from_model(SlowFakeLLM(), fast_timeout_sec=15.0)
+    _mount_gateway_service(gateway=gw, sink=sink)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        req_id = "cancel-slow-llm-001"
+        stream_task = asyncio.create_task(
+            client.post(
+                "/api/query",
+                json={"query": "统计华北销售总额"},
+                headers={"X-Request-ID": req_id},
+            )
+        )
+        await in_llm.wait()
+        cancel_resp = await client.post(f"/api/query/{req_id}/cancel")
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()["status"] == "cancelling"
+
+        resp = await stream_task
+
+    assert resp.status_code == 200
+    events = parse_sse_events(resp.text)
+    assert events[0]["type"] == "meta"
+    assert events[0]["request_id"] == req_id
+    assert any(e.get("type") == "cancelled" for e in events)
+    assert subsequent_called["v"] is False
+    assert sink.finalized_traces[-1]["outcome"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_slow_dw_sql_triggers_mysql_kill_query():
+    sql_started = asyncio.Event()
+    kill_queries: list[tuple[str, dict[str, Any]]] = []
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.rolled_back = False
+
+        async def execute(self, stmt, params=None):
+            sql_text = str(stmt)
+            if "CONNECTION_ID()" in sql_text:
+                res = MagicMock()
+                res.scalar.return_value = 98765
+                return res
+            if "SET SESSION max_execution_time" in sql_text:
+                return MagicMock()
+            sql_started.set()
+            await asyncio.sleep(10)
+            return MagicMock()
+
+        async def rollback(self):
+            self.rolled_back = True
+
+    class FakeKillSession:
+        async def execute(self, stmt, params=None):
+            kill_queries.append((str(stmt), dict(params or {})))
+            return MagicMock()
+
+    @asynccontextmanager
+    async def _kill_factory():
+        yield FakeKillSession()
+
+    main_session = FakeSession()
+    guard = SQLSecurityGuard(SQLSecurityConfig(enforce_table_whitelist=False))
+    dw_repo = DWMySQLRepository(
+        session=main_session,  # type: ignore[arg-type]
+        sql_guard=guard,
+        kill_session_factory=_kill_factory,
+    )
+    # 兼容 graph validate_sql 节点调用
+    dw_repo.validate = AsyncMock(  # type: ignore[method-assign]
+        return_value="SELECT region_name, SUM(order_amount) AS total_sales FROM fact_order GROUP BY region_name LIMIT 1000"
+    )
+    dw_repo.get_db_info = AsyncMock(  # type: ignore[method-assign]
+        return_value={"dialect": "mysql", "version": "8.0.40"}
+    )
+
+    fake_llm = ScriptedFakeLLM(
+        rules=[
+            ("意图识别", json.dumps({"intent": "data_query"})),
+            ("字段语义", json.dumps(["order_amount"])),
+            ("指标概念", json.dumps(["GMV"])),
+            ("字段值层面", json.dumps([])),
+            ("候选表及字段信息", json.dumps({"fact_order": ["order_amount"]})),
+            ("候选指标信息", json.dumps(["GMV"])),
+            ("数据边界核查", json.dumps({"action": "proceed"})),
+            (
+                "资深的数据库专家",
+                "SELECT region_name, SUM(order_amount) AS total_sales FROM fact_order GROUP BY region_name",
+            ),
+        ]
+    )
+    sink = InMemoryObservabilitySink()
+    _mount_gateway_service(
+        gateway=LLMGateway.from_model(fake_llm),
+        dw_repo=dw_repo,  # type: ignore[arg-type]
+        sink=sink,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        req_id = "cancel-slow-sql-002"
+        stream_task = asyncio.create_task(
+            client.post(
+                "/api/query",
+                json={"query": "统计华北销售总额"},
+                headers={"X-Request-ID": req_id},
+            )
+        )
+        await sql_started.wait()
+        cancel_resp = await client.post(f"/api/query/{req_id}/cancel")
+        assert cancel_resp.status_code == 200
+        with contextlib.suppress(Exception):
+            resp = await stream_task
+            events = parse_sse_events(resp.text)
+            assert any(e.get("type") == "cancelled" for e in events)
+
+    assert len(kill_queries) == 1
+    assert "KILL QUERY" in kill_queries[0][0]
+    assert kill_queries[0][1]["conn_id"] == 98765
+    assert main_session.rolled_back is True
+    assert sink.finalized_traces[-1]["outcome"] == "cancelled"

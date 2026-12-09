@@ -23,6 +23,7 @@ from app.agent.schemas import (
     SQLOutputSchema,
     SufficiencySchema,
 )
+from app.core.cancellation import RequestCancellationRegistry
 
 
 def test_schemas_domain_validation_and_fence_stripping():
@@ -116,3 +117,34 @@ async def test_embed_texts_batched_chunks_and_respects_semaphore():
     assert client.batches == [["a", "bb"], ["ccc", "dddd"], ["eeeee"]]
     assert client.max_active == 1
     assert len(vectors) == 5
+
+
+@pytest.mark.asyncio
+async def test_cancellation_registry_tracks_and_cancels_task():
+    reg = RequestCancellationRegistry()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def _worker():
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    task = asyncio.create_task(_worker())
+    await started.wait()
+    reg.register("req-1", thread_id="th-1", task=task)
+    reg.set_dw_conn_id("req-1", 42)
+    assert reg.get("req-1").active_dw_conn_id == 42
+
+    assert reg.cancel("req-1") is True
+    assert reg.is_cancelled("req-1") is True
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert cancelled.is_set()
+
+    reg.unregister("req-1")
+    assert reg.get("req-1") is None
+    assert reg.cancel("missing") is False

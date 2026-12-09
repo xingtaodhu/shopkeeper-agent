@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./components/Composer";
 import { EmptyState } from "./components/EmptyState";
 import { MessageBubble } from "./components/MessageBubble";
-import { streamQuery, submitFeedback, type QueryRequest } from "./lib/agentApi";
+import { cancelQuery, streamQuery, submitFeedback, type QueryRequest } from "./lib/agentApi";
 import { applyAgentEvent } from "./lib/agentReducer";
 import { cn } from "./lib/format";
 import type { AgentEvent, ChatMessage, PendingClarification } from "./types/agent";
@@ -37,6 +37,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [activeController, setActiveController] = useState<AbortController | null>(null);
+  const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [pendingClarification, setPendingClarification] =
     useState<PendingClarification | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -94,6 +95,9 @@ export default function App() {
     setMessages((current) => [...current, userMessage, assistantMessage]);
 
     const onEvent = (event: AgentEvent) => {
+      if (event.type === "meta") {
+        setActiveRequestId(event.request_id);
+      }
       if (event.type === "clarify") {
         setPendingClarification({
           threadId: event.thread_id,
@@ -130,8 +134,9 @@ export default function App() {
           message.id === assistantId
             ? {
                 ...message,
-                status: isAbort ? "done" : "error",
-                content: isAbort ? "已停止本次查询。" : "无法连接问数接口。",
+                status: isAbort ? "cancelled" : "error",
+                statusNotice: undefined,
+                content: isAbort ? "已停止本次查询" : "无法连接问数接口。",
                 error: isAbort
                   ? undefined
                   : error instanceof Error
@@ -143,6 +148,7 @@ export default function App() {
       );
     } finally {
       setActiveController(null);
+      setActiveRequestId(null);
     }
   };
 
@@ -168,6 +174,9 @@ export default function App() {
   };
 
   const stopQuery = () => {
+    if (activeRequestId) {
+      void cancelQuery(activeRequestId);
+    }
     activeController?.abort();
   };
 

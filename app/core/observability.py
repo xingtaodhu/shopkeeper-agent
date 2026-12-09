@@ -10,6 +10,7 @@ LLMOps 可观测性核心模块
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -224,11 +225,18 @@ class _LangfuseBridgeHandler(AsyncCallbackHandler):
         if gen is None:
             return
         try:
-            gen.end(
-                level="ERROR",
-                status_message=str(error),
-                end_time=datetime.now(timezone.utc),
-            )
+            if isinstance(error, asyncio.CancelledError):
+                gen.end(
+                    level="DEFAULT",
+                    status_message="cancelled",
+                    end_time=datetime.now(timezone.utc),
+                )
+            else:
+                gen.end(
+                    level="ERROR",
+                    status_message=str(error),
+                    end_time=datetime.now(timezone.utc),
+                )
         except Exception as exc:
             logger.warning(f"Langfuse 记录 llm_error 失败（已忽略）: {exc}")
 

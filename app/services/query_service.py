@@ -3,14 +3,17 @@
 
 负责把 API 层传入的自然语言问题转换成一次 LangGraph 工作流执行：
 创建初始 State、组装 Runtime Context、消费 graph.astream 的流式输出，
-并统一包装成 SSE 文本返回给路由层。
+并支持全链路真中断取消、观测隔离与 SSE 事件推送。
 """
 
+import asyncio
+import contextlib
 import json
 import time
 import uuid
 from typing import Any
 
+from fastapi import Request
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from langgraph.types import Command
 
@@ -20,6 +23,7 @@ from app.agent.llm import get_default_llm_gateway
 from app.agent.llm_gateway import LLMGateway, LLMGatewayError
 from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
+from app.core.cancellation import cancellation_registry
 from app.core.context import (
     node_ctx_var,
     request_id_ctx_var,
@@ -56,21 +60,37 @@ class QueryService:
         observability_sink: Any = None,
         compiled_graph: Any = None,
     ):
-        # MySQL 仓储分别负责元数据补全和真实数仓环境信息读取
         self.meta_mysql_repository = meta_mysql_repository
         self.dw_mysql_repository = dw_mysql_repository
 
-        # 召回链路依赖的向量检索、Embedding 和全文检索能力由依赖层注入
         self.embedding_client = embedding_client
         self.column_qdrant_repository = column_qdrant_repository
         self.metric_qdrant_repository = metric_qdrant_repository
         self.value_es_repository = value_es_repository
 
-        # 可选外边界注入（测试或按需覆盖时使用）
         self.llm = llm
         self.llm_gateway = llm_gateway
         self.observability_sink = observability_sink
         self.compiled_graph = compiled_graph
+
+    async def _watch_disconnect(
+        self,
+        request: Request,
+        request_id: str,
+        stop_event: asyncio.Event,
+    ) -> None:
+        """每 300ms 检测客户端是否断连，断连时立刻触发进程内取消信号"""
+        try:
+            while not stop_event.is_set():
+                if await request.is_disconnected():
+                    logger.info(f"检测到客户端断连，触发请求取消: request_id={request_id}")
+                    cancellation_registry.cancel(request_id)
+                    return
+                await asyncio.sleep(0.3)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
 
     async def query(
         self,
@@ -79,6 +99,7 @@ class QueryService:
         thread_id: str | None = None,
         is_clarification_reply: bool = False,
         request_id: str | None = None,
+        request: Request | None = None,
     ):
         """执行一次问数工作流（或从澄清断点恢复），并逐段产出 SSE 消息"""
 
@@ -125,6 +146,14 @@ class QueryService:
             "callbacks": callbacks,
         }
 
+        cancel_event = asyncio.Event()
+        current_task = asyncio.current_task()
+        execution = cancellation_registry.register(
+            active_request_id,
+            thread_id=active_thread_id,
+            task=current_task,
+            cancel_event=cancel_event,
+        )
         degraded_nodes: list[str] = []
         request_deadline = (
             time.monotonic() + float(app_config.llm.request_deadline_sec)
@@ -137,6 +166,7 @@ class QueryService:
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,
             request_deadline=request_deadline,
+            cancel_event=cancel_event,
             degraded_nodes=degraded_nodes,
         )
         if self.llm_gateway is not None:
@@ -147,8 +177,25 @@ class QueryService:
         else:
             context["llm_gateway"] = get_default_llm_gateway()
 
+        stop_watcher = asyncio.Event()
+        watcher_task: asyncio.Task | None = None
+        if request is not None:
+            watcher_task = asyncio.create_task(
+                self._watch_disconnect(request, active_request_id, stop_watcher)
+            )
+
         emitted_error = False
+        cancelled_handled = False
         try:
+            # HTTP SSE 入口下首帧立即下发请求与会话元信息，确保前端立即获得 request_id
+            if request is not None:
+                meta_event = {
+                    "type": "meta",
+                    "request_id": active_request_id,
+                    "thread_id": active_thread_id,
+                }
+                yield f"data: {json.dumps(meta_event, ensure_ascii=False)}\n\n"
+
             if is_clarification_reply:
                 if not thread_id:
                     emitted_error = True
@@ -178,42 +225,68 @@ class QueryService:
             else:
                 graph_input = DataAgentState(query=query, original_query=query)
 
-            async for item in active_graph.astream(
-                input=graph_input,
-                config=run_config,
-                context=context,
-                stream_mode=["custom", "updates"],
-            ):
-                if isinstance(item, tuple) and len(item) == 2:
-                    mode, payload = item
-                else:
-                    mode, payload = "custom", item
+            async def _pump_graph(queue: asyncio.Queue[tuple[str, Any]]) -> None:
+                try:
+                    async for item in active_graph.astream(
+                        input=graph_input,
+                        config=run_config,
+                        context=context,
+                        stream_mode=["custom", "updates"],
+                    ):
+                        await queue.put(("item", item))
+                    await queue.put(("done", None))
+                except BaseException as exc:
+                    await queue.put(("exc", exc))
 
-                if mode == "custom" and isinstance(payload, dict):
-                    if payload.get("type") == "progress" and payload.get("step"):
-                        node_ctx_var.set(str(payload["step"]))
-                    enriched = collector.record_step_event(payload)
-                    yield f"data: {json.dumps(enriched, ensure_ascii=False, default=str)}\n\n"
-                elif mode == "updates" and isinstance(payload, dict):
-                    for node_name, node_out in payload.items():
-                        if isinstance(node_out, dict):
-                            if "intent" in node_out:
-                                collector.intent = node_out["intent"]
-                            if "sql" in node_out and node_out["sql"]:
-                                collector.sql = node_out["sql"]
-                    interrupts = payload.get("__interrupt__")
-                    if interrupts:
-                        collector.outcome = "clarifying"
-                        info = getattr(interrupts[0], "value", interrupts[0])
-                        clarify_event = {
-                            "type": "clarify",
-                            "thread_id": active_thread_id,
-                            "question": info.get("question", ""),
-                            "options": info.get("options", []),
-                            "round": info.get("round", 1),
-                            "max_rounds": info.get("max_rounds", 2),
-                        }
-                        yield f"data: {json.dumps(clarify_event, ensure_ascii=False, default=str)}\n\n"
+            queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+            graph_task = asyncio.create_task(_pump_graph(queue))
+            execution.task = graph_task
+            if execution.cancelled:
+                graph_task.cancel()
+
+            try:
+                while True:
+                    kind, val = await queue.get()
+                    if kind == "done":
+                        break
+                    if kind == "exc":
+                        raise val
+                    item = val
+                    if isinstance(item, tuple) and len(item) == 2:
+                        mode, payload = item
+                    else:
+                        mode, payload = "custom", item
+
+                    if mode == "custom" and isinstance(payload, dict):
+                        if payload.get("type") == "progress" and payload.get("step"):
+                            node_ctx_var.set(str(payload["step"]))
+                        enriched = collector.record_step_event(payload)
+                        yield f"data: {json.dumps(enriched, ensure_ascii=False, default=str)}\n\n"
+                    elif mode == "updates" and isinstance(payload, dict):
+                        for _node_name, node_out in payload.items():
+                            if isinstance(node_out, dict):
+                                if "intent" in node_out:
+                                    collector.intent = node_out["intent"]
+                                if "sql" in node_out and node_out["sql"]:
+                                    collector.sql = node_out["sql"]
+                        interrupts = payload.get("__interrupt__")
+                        if interrupts:
+                            collector.outcome = "clarifying"
+                            info = getattr(interrupts[0], "value", interrupts[0])
+                            clarify_event = {
+                                "type": "clarify",
+                                "thread_id": active_thread_id,
+                                "question": info.get("question", ""),
+                                "options": info.get("options", []),
+                                "round": info.get("round", 1),
+                                "max_rounds": info.get("max_rounds", 2),
+                            }
+                            yield f"data: {json.dumps(clarify_event, ensure_ascii=False, default=str)}\n\n"
+            finally:
+                if not graph_task.done():
+                    graph_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await graph_task
 
             collector.degraded_nodes = list(degraded_nodes)
             trace_event = collector.build_trace_event(sink=sink)
@@ -226,6 +299,22 @@ class QueryService:
                 f"duration_ms={trace_event['total_duration_ms']}, tokens={trace_event['token_usage']['total_tokens']}"
             )
             yield f"data: {json.dumps(trace_event, ensure_ascii=False, default=str)}\n\n"
+        except asyncio.CancelledError:
+            cancelled_handled = True
+            collector.outcome = "cancelled"
+            collector.degraded_nodes = list(degraded_nodes)
+            logger.info(f"问数查询已被用户主动取消: request_id={active_request_id}")
+            trace_event = collector.build_trace_event(sink=sink)
+            with contextlib.suppress(Exception):
+                await asyncio.shield(sink.finalize_trace(trace_event))
+            cancel_event_payload = {
+                "type": "cancelled",
+                "request_id": active_request_id,
+                "thread_id": active_thread_id,
+                "message": "已停止本次查询",
+                "trace": trace_event,
+            }
+            yield f"data: {json.dumps(cancel_event_payload, ensure_ascii=False, default=str)}\n\n"
         except SQLGuardError as e:
             emitted_error = True
             collector.outcome = "blocked"
@@ -263,11 +352,17 @@ class QueryService:
             }
             yield f"data: {json.dumps(error, ensure_ascii=False, default=str)}\n\n"
         finally:
-            if emitted_error:
-                try:
-                    await sink.finalize_trace(collector.build_trace_event(sink=sink))
-                except Exception:
-                    pass
+            stop_watcher.set()
+            if watcher_task is not None and not watcher_task.done():
+                watcher_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await watcher_task
+            cancellation_registry.unregister(active_request_id)
+            if emitted_error and not cancelled_handled:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(
+                        sink.finalize_trace(collector.build_trace_event(sink=sink))
+                    )
             node_ctx_var.reset(node_token)
             thread_id_ctx_var.reset(thread_token)
             trace_id_ctx_var.reset(trace_token)

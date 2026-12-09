@@ -17,6 +17,20 @@ function upsertStep(steps: StepState[] = [], event: ProgressEvent): StepState[] 
 }
 
 export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMessage {
+  if (event.type === "meta") {
+    return message;
+  }
+
+  if (event.type === "cancelled") {
+    return {
+      ...message,
+      status: "cancelled",
+      statusNotice: undefined,
+      content: event.message || "已停止本次查询",
+      trace: event.trace ?? message.trace,
+    };
+  }
+
   if (event.type === "status_notice") {
     return {
       ...message,

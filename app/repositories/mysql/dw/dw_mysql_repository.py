@@ -8,12 +8,18 @@ SQL 生成闭环中的数据库环境读取 SQL 校验和最终查询执行也�
 """
 
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.mysql_client_manager import dw_mysql_client_manager
 from app.conf.app_config import app_config
+from app.core.cancellation import cancellation_registry
+from app.core.context import request_id_ctx_var
+from app.core.log import logger
 from app.core.sql_security import (
     SQLRiskError,
     SQLSecurityError,
@@ -40,12 +46,14 @@ class DWMySQLRepository:
         self,
         session: AsyncSession,
         sql_guard: SQLSecurityGuard | None = None,
+        kill_session_factory: Callable[[], Any] | None = None,
     ):
         self.session = session
         self.sql_guard = sql_guard or SQLSecurityGuard(
             app_config.sql_security,
             allowed_database=app_config.db_dw.database,
         )
+        self._kill_session_factory = kill_session_factory
 
     async def get_column_types(self, table_name: str) -> dict[str, str]:
         """查询整张表的字段类型，作为 ColumnInfo.type 的真实来源"""
@@ -103,6 +111,32 @@ class DWMySQLRepository:
         analyze_explain_plan(explain_rows, self.sql_guard.config)
         return validated.safe_sql
 
+    async def _fetch_connection_id(self) -> int | None:
+        try:
+            res = await self.session.execute(text("SELECT CONNECTION_ID()"))
+            val = res.scalar()
+            return int(val) if val is not None else None
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+
+    async def _kill_query(self, conn_id: int) -> None:
+        """通过独立数据库连接向数仓服务端发送 KILL QUERY，中断慢查询线程"""
+        factory = self._kill_session_factory or dw_mysql_client_manager.session_factory
+        if factory is None:
+            return
+        try:
+            async with factory() as kill_session:
+                await kill_session.execute(
+                    text("KILL QUERY :conn_id"),
+                    {"conn_id": int(conn_id)},
+                )
+            logger.info(f"已向数仓 MySQL 发送 KILL QUERY conn_id={conn_id}")
+        except Exception as exc:
+            # 1094 (Unknown thread id) 表示查询已自然结束，无需报警
+            logger.debug(f"执行 KILL QUERY conn_id={conn_id} 结束: {exc}")
+
     async def run(self, sql: str, allowed_tables: set[str] | None = None) -> list[dict]:
         """纵深防御：执行前再次校验并改写 LIMIT，设置服务端超时并使用 fetchmany 限制行数"""
         validated = self.sql_guard.validate_and_rewrite(
@@ -116,11 +150,26 @@ class DWMySQLRepository:
             {"timeout_ms": timeout_ms},
         )
 
+        request_id = request_id_ctx_var.get()
+        conn_id: int | None = None
+        if request_id not in ("", "-") and cancellation_registry.get(request_id) is not None:
+            conn_id = await self._fetch_connection_id()
+            if conn_id is not None:
+                cancellation_registry.set_dw_conn_id(request_id, conn_id)
+
         try:
             result = await asyncio.wait_for(
                 self.session.execute(text(validated.safe_sql)),
                 timeout=timeout_sec,
             )
+        except asyncio.CancelledError:
+            if conn_id is not None:
+                await asyncio.shield(self._kill_query(conn_id))
+            try:
+                await asyncio.shield(self.session.rollback())
+            except Exception:
+                pass
+            raise
         except asyncio.TimeoutError as exc:
             await self.session.rollback()
             raise SQLRiskError(
@@ -135,6 +184,9 @@ class DWMySQLRepository:
                     detail=f"MySQL max_execution_time ({timeout_ms}ms) 超时: {exc}",
                 ) from exc
             raise
+        finally:
+            if request_id not in ("", "-"):
+                cancellation_registry.clear_dw_conn_id(request_id)
 
         rows = result.mappings().fetchmany(self.sql_guard.config.max_limit)
         return [dict(row) for row in rows]

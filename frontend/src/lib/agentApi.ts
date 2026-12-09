@@ -66,6 +66,17 @@ export async function streamQuery(input: QueryRequest, options: QueryOptions) {
   }
 }
 
+export async function cancelQuery(requestId: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/api/query/${encodeURIComponent(requestId)}/cancel`, {
+      method: "POST",
+      keepalive: true,
+    });
+  } catch {
+    // 连接中断时静默忽略取消接口网络错误
+  }
+}
+
 export async function submitFeedback(payload: FeedbackPayload): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/feedback`, {
     method: "POST",
