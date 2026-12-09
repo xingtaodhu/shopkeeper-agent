@@ -7,6 +7,7 @@
 """
 
 import json
+import time
 import uuid
 from typing import Any
 
@@ -15,7 +16,10 @@ from langgraph.types import Command
 
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
+from app.agent.llm import get_default_llm_gateway
+from app.agent.llm_gateway import LLMGateway, LLMGatewayError
 from app.agent.state import DataAgentState
+from app.conf.app_config import app_config
 from app.core.context import (
     node_ctx_var,
     request_id_ctx_var,
@@ -48,6 +52,7 @@ class QueryService:
         metric_qdrant_repository: MetricQdrantRepository,
         value_es_repository: ValueESRepository,
         llm: Any = None,
+        llm_gateway: LLMGateway | None = None,
         observability_sink: Any = None,
         compiled_graph: Any = None,
     ):
@@ -63,6 +68,7 @@ class QueryService:
 
         # 可选外边界注入（测试或按需覆盖时使用）
         self.llm = llm
+        self.llm_gateway = llm_gateway
         self.observability_sink = observability_sink
         self.compiled_graph = compiled_graph
 
@@ -119,6 +125,10 @@ class QueryService:
             "callbacks": callbacks,
         }
 
+        degraded_nodes: list[str] = []
+        request_deadline = (
+            time.monotonic() + float(app_config.llm.request_deadline_sec)
+        )
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,
             embedding_client=self.embedding_client,
@@ -126,9 +136,16 @@ class QueryService:
             value_es_repository=self.value_es_repository,
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,
+            request_deadline=request_deadline,
+            degraded_nodes=degraded_nodes,
         )
-        if self.llm is not None:
+        if self.llm_gateway is not None:
+            context["llm_gateway"] = self.llm_gateway
+        elif self.llm is not None:
             context["llm"] = self.llm
+            context["llm_gateway"] = LLMGateway.from_model(self.llm)
+        else:
+            context["llm_gateway"] = get_default_llm_gateway()
 
         emitted_error = False
         try:
@@ -198,6 +215,7 @@ class QueryService:
                         }
                         yield f"data: {json.dumps(clarify_event, ensure_ascii=False, default=str)}\n\n"
 
+            collector.degraded_nodes = list(degraded_nodes)
             trace_event = collector.build_trace_event(sink=sink)
             try:
                 await sink.finalize_trace(trace_event)
@@ -211,9 +229,23 @@ class QueryService:
         except SQLGuardError as e:
             emitted_error = True
             collector.outcome = "blocked"
+            collector.degraded_nodes = list(degraded_nodes)
             logger.warning(f"查询被 SQL 安全策略拦截：{e.detail}")
             error = {
                 "type": "error",
+                "error_category": "sql_guard",
+                "message": e.user_message,
+                "trace": collector.build_trace_event(sink=sink),
+            }
+            yield f"data: {json.dumps(error, ensure_ascii=False, default=str)}\n\n"
+        except LLMGatewayError as e:
+            emitted_error = True
+            collector.outcome = "error"
+            collector.degraded_nodes = list(degraded_nodes)
+            logger.error(f"LLM 网关异常 ({e.error_category})：{e.detail}")
+            error = {
+                "type": "error",
+                "error_category": e.error_category,
                 "message": e.user_message,
                 "trace": collector.build_trace_event(sink=sink),
             }
@@ -221,9 +253,11 @@ class QueryService:
         except Exception:
             emitted_error = True
             collector.outcome = "error"
+            collector.degraded_nodes = list(degraded_nodes)
             logger.exception("问数查询执行异常")
             error = {
                 "type": "error",
+                "error_category": "internal_error",
                 "message": "查询执行失败，请稍后重试或调整问题表述",
                 "trace": collector.build_trace_event(sink=sink),
             }

@@ -17,6 +17,13 @@ function upsertStep(steps: StepState[] = [], event: ProgressEvent): StepState[] 
 }
 
 export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMessage {
+  if (event.type === "status_notice") {
+    return {
+      ...message,
+      statusNotice: event.message,
+    };
+  }
+
   if (event.type === "progress") {
     return {
       ...message,
@@ -72,6 +79,7 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
     const { type: _ignored, ...traceInfo } = event;
     return {
       ...message,
+      statusNotice: undefined,
       trace: traceInfo,
     };
   }
@@ -79,8 +87,10 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
   return {
     ...message,
     status: "error",
+    statusNotice: undefined,
     content: "这次查询没有成功。",
     error: event.message,
+    errorCategory: event.error_category,
     trace: event.trace ?? message.trace,
   };
 }

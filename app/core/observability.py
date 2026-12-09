@@ -366,6 +366,7 @@ class RequestTraceCollector(AsyncCallbackHandler):
         self.intent: str | None = None
         self.sql: str | None = None
         self.outcome: str = "completed"
+        self.degraded_nodes: list[str] = []
 
     def record_step_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         """拦截 progress 事件计算节点耗时，并捕获语义事件"""
@@ -431,6 +432,7 @@ class RequestTraceCollector(AsyncCallbackHandler):
                 "total_tokens": self.total_tokens,
             },
             "node_timings": dict(self.node_timings),
+            "degraded_nodes": list(self.degraded_nodes),
             "langfuse_url": langfuse_url,
         }
 

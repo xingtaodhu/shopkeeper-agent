@@ -25,6 +25,7 @@ type MessageBubbleProps = {
   isStreaming?: boolean;
   onSelectClarificationOption?: (threadId: string, option: string) => void;
   onUseSuggestion?: (suggestion: string) => void;
+  onRetry?: () => void;
   onSubmitFeedback?: (messageId: string, score: 0 | 1, comment?: string) => Promise<void>;
 };
 
@@ -34,6 +35,7 @@ export function MessageBubble({
   isStreaming = false,
   onSelectClarificationOption,
   onUseSuggestion,
+  onRetry,
   onSubmitFeedback,
 }: MessageBubbleProps) {
   const isUser = message.role === "user";
@@ -146,9 +148,24 @@ export function MessageBubble({
             </div>
           )}
 
+          {!isUser && message.statusNotice && message.status === "streaming" && (
+            <div className="mt-3 border border-brass/35 bg-brass/10 px-3 py-2 text-xs text-ink/80">
+              {message.statusNotice}
+            </div>
+          )}
+
           {message.error && (
-            <div className="mt-3 border border-tomato/30 bg-tomato/10 px-3 py-2 text-sm text-tomato">
-              {message.error}
+            <div className="mt-3 flex items-center justify-between gap-3 border border-tomato/30 bg-tomato/10 px-3 py-2 text-sm text-tomato">
+              <span>{message.error}</span>
+              {onRetry && !isStreaming && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="shrink-0 border border-tomato/40 bg-white/80 px-2.5 py-1 text-xs font-medium text-tomato transition hover:bg-white"
+                >
+                  重试
+                </button>
+              )}
             </div>
           )}
 

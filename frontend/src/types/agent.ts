@@ -21,7 +21,13 @@ export type TraceInfo = {
   llm_calls?: number;
   token_usage: TokenUsage;
   node_timings: Record<string, number>;
+  degraded_nodes?: string[];
   langfuse_url?: string | null;
+};
+
+export type StatusNoticeEvent = {
+  type: "status_notice";
+  message: string;
 };
 
 export type ProgressEvent = {
@@ -66,10 +72,12 @@ export type TraceEvent = {
 export type ErrorEvent = {
   type: "error";
   message: string;
+  error_category?: string;
   trace?: TraceInfo;
 };
 
 export type AgentEvent =
+  | StatusNoticeEvent
   | ProgressEvent
   | ClarifyEvent
   | RejectEvent
@@ -115,7 +123,9 @@ export type ChatMessage = {
   status?: "streaming" | "clarifying" | "done" | "error";
   steps?: StepState[];
   result?: unknown;
+  statusNotice?: string;
   error?: string;
+  errorCategory?: string;
   clarify?: PendingClarification;
   rejectReason?: string;
   suggestions?: string[];

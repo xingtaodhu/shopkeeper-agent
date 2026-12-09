@@ -34,6 +34,9 @@ embedding:
   model: BAAI/bge-large-zh-v1.5
   api_key: ${oc.env:EMBEDDING_API_KEY, ""}
   base_url: https://api.siliconflow.cn/v1
+  batch_size: 16
+  max_concurrency: 8
+  timeout_sec: 15
 
 es:
   host: localhost
@@ -44,6 +47,37 @@ llm:
   model_name: deepseek-chat
   api_key: ${oc.env:LLM_API_KEY, ""}
   base_url: https://api.deepseek.com/v1
+  default_tier: fast
+  max_concurrency: 12
+  request_deadline_sec: 90
+  structured_output_mode: json_mode
+  providers:
+    - name: deepseek-primary
+      enabled: true
+      base_url: https://api.deepseek.com/v1
+      api_key: ${oc.env:LLM_API_KEY, ""}
+      fast_model: deepseek-chat
+      strong_model: deepseek-chat
+      timeout_sec:
+        fast: 15
+        strong: 35
+      max_retries: 2
+      circuit_breaker:
+        failure_threshold: 5
+        recovery_timeout_sec: 30
+    - name: backup-gateway
+      enabled: false
+      base_url: ${oc.env:LLM_BACKUP_BASE_URL, ""}
+      api_key: ${oc.env:LLM_BACKUP_API_KEY, ""}
+      fast_model: ${oc.env:LLM_BACKUP_FAST_MODEL, "deepseek-chat"}
+      strong_model: ${oc.env:LLM_BACKUP_STRONG_MODEL, "deepseek-chat"}
+      timeout_sec:
+        fast: 15
+        strong: 35
+      max_retries: 1
+      circuit_breaker:
+        failure_threshold: 3
+        recovery_timeout_sec: 30
 
 checkpointer:
   backend: memory

@@ -299,6 +299,11 @@ export default function App() {
                       setPendingClarification(null);
                       void startQuery(suggestion);
                     }}
+                    onRetry={
+                      index > 0 && messages[index - 1]?.role === "user"
+                        ? () => void startQuery(messages[index - 1].content)
+                        : undefined
+                    }
                     onSubmitFeedback={handleFeedback}
                   />
                 ))}
