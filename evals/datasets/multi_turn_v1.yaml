@@ -1,0 +1,91 @@
+scripts:
+  - id: mt-001
+    name: "改条件追问 + 纯解读二次计算"
+    turns:
+      - query: "统计 2025 年第一季度各大区的 GMV，并按 GMV 从高到低排序"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_region, dim_date]
+        expected_metrics: [GMV]
+        ordered: true
+        golden_sql: >
+          SELECT r.region_name, SUM(o.order_amount) AS gmv
+          FROM fact_order o
+          JOIN dim_region r ON o.region_id = r.region_id
+          JOIN dim_date d ON o.date_id = d.date_id
+          WHERE d.year = 2025 AND d.quarter = 'Q1'
+          GROUP BY r.region_name
+          ORDER BY gmv DESC
+      - query: "第一名占比多少？"
+        expected_intent: analyze_previous
+        expect_no_dw_query: true
+      - query: "换成华东各省看看"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_region, dim_date]
+        expected_metrics: [GMV]
+        ordered: false
+        golden_sql: >
+          SELECT r.province, SUM(o.order_amount) AS gmv
+          FROM fact_order o
+          JOIN dim_region r ON o.region_id = r.region_id
+          JOIN dim_date d ON o.date_id = d.date_id
+          WHERE r.region_name = '华东' AND d.year = 2025 AND d.quarter = 'Q1'
+          GROUP BY r.province
+
+  - id: mt-002
+    name: "加维度拆解追问"
+    turns:
+      - query: "统计华北地区的销售总额"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_region]
+        expected_metrics: [GMV]
+        ordered: false
+        golden_sql: >
+          SELECT r.region_name, SUM(o.order_amount) AS gmv
+          FROM fact_order o
+          JOIN dim_region r ON o.region_id = r.region_id
+          WHERE r.region_name = '华北'
+          GROUP BY r.region_name
+      - query: "按月拆一下"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_region, dim_date]
+        expected_metrics: [GMV]
+        ordered: true
+        golden_sql: >
+          SELECT d.month, SUM(o.order_amount) AS gmv
+          FROM fact_order o
+          JOIN dim_region r ON o.region_id = r.region_id
+          JOIN dim_date d ON o.date_id = d.date_id
+          WHERE r.region_name = '华北'
+          GROUP BY d.month
+          ORDER BY d.month ASC
+
+  - id: mt-003
+    name: "话题切换不继承旧筛选"
+    turns:
+      - query: "查询华东地区 2025 年第一季度销售额最高的前 5 个商品"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_region, dim_product, dim_date]
+        expected_metrics: [GMV]
+        ordered: true
+        golden_sql: >
+          SELECT p.product_name, SUM(o.order_amount) AS sales
+          FROM fact_order o
+          JOIN dim_region r ON o.region_id = r.region_id
+          JOIN dim_product p ON o.product_id = p.product_id
+          JOIN dim_date d ON o.date_id = d.date_id
+          WHERE r.region_name = '华东' AND d.year = 2025 AND d.quarter = 'Q1'
+          GROUP BY p.product_name
+          ORDER BY sales DESC
+          LIMIT 5
+      - query: "按会员等级统计 2025 年第一季度的订单数和销售额"
+        expected_intent: data_query
+        expected_tables: [fact_order, dim_customer, dim_date]
+        expected_metrics: [GMV]
+        ordered: false
+        golden_sql: >
+          SELECT c.member_level, COUNT(o.order_id) AS order_cnt, SUM(o.order_amount) AS gmv
+          FROM fact_order o
+          JOIN dim_customer c ON o.customer_id = c.customer_id
+          JOIN dim_date d ON o.date_id = d.date_id
+          WHERE d.year = 2025 AND d.quarter = 'Q1'
+          GROUP BY c.member_level

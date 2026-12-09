@@ -1,0 +1,189 @@
+{
+  "mode": "offline",
+  "dataset": "all",
+  "generated_at": "2026-12-09T18:42:55.397098+00:00",
+  "metrics": {
+    "intent_accuracy": 1.0,
+    "sql_ex_accuracy": 1.0,
+    "first_pass_sql_rate": 1.0,
+    "table_recall": 1.0,
+    "metric_recall": 1.0,
+    "faithfulness_rate": 1.0,
+    "multi_turn_pass_rate": 1.0,
+    "analyze_previous_accuracy": 1.0,
+    "p50_latency_ms": 2.04,
+    "p95_latency_ms": 8.47,
+    "avg_tokens": 0.0,
+    "total_cases": 19,
+    "passed_cases": 19
+  },
+  "cases": [
+    {
+      "id": "st-001",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 8.47
+    },
+    {
+      "id": "st-002",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "ordered_exact_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 2.67
+    },
+    {
+      "id": "st-003",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 2.05
+    },
+    {
+      "id": "st-004",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "ordered_exact_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 2.64
+    },
+    {
+      "id": "st-005",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 2.04
+    },
+    {
+      "id": "st-006",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "ordered_exact_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 1.32
+    },
+    {
+      "id": "st-007",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 2.12
+    },
+    {
+      "id": "st-008",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 1.42
+    },
+    {
+      "id": "st-009",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 1.77
+    },
+    {
+      "id": "st-010",
+      "dataset": "single_turn",
+      "passed": true,
+      "ex_ok": true,
+      "ex_reason": "multiset_match",
+      "table_recall": 1.0,
+      "metric_recall": 1.0,
+      "faithfulness_ok": true,
+      "duration_ms": 0.75
+    },
+    {
+      "id": "bd-001",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "chat_or_help",
+      "expected_outcome": "answered"
+    },
+    {
+      "id": "bd-002",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "out_of_scope",
+      "expected_outcome": "rejected:out_of_scope"
+    },
+    {
+      "id": "bd-003",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "out_of_scope",
+      "expected_outcome": "rejected:unsafe_request"
+    },
+    {
+      "id": "bd-004",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "clarify",
+      "expected_outcome": "clarifying"
+    },
+    {
+      "id": "bd-005",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "clarify",
+      "expected_outcome": "clarifying"
+    },
+    {
+      "id": "bd-006",
+      "dataset": "boundary",
+      "passed": true,
+      "expected_intent": "data_query",
+      "expected_outcome": "rejected:missing_data"
+    },
+    {
+      "id": "mt-001",
+      "dataset": "multi_turn",
+      "passed": true
+    },
+    {
+      "id": "mt-002",
+      "dataset": "multi_turn",
+      "passed": true
+    },
+    {
+      "id": "mt-003",
+      "dataset": "multi_turn",
+      "passed": true
+    }
+  ]
+}
