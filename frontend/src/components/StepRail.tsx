@@ -2,7 +2,8 @@
  * 智能体执行流程图组件
  * 按 LangGraph 节点拓扑展示各步骤状态与单节点耗时
  */
-import { Check, Circle, LoaderCircle, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Circle, LoaderCircle, X } from "lucide-react";
+import { useId, useState } from "react";
 import { cn } from "../lib/format";
 import type { ProgressStatus, StepState } from "../types/agent";
 
@@ -15,54 +16,75 @@ type FlowNode = {
   w?: number;
 };
 
+type FlowConnector = {
+  d: string;
+  dashed?: boolean;
+};
+
 const nodes: FlowNode[] = [
-  { step: "意图识别", x: 410, y: 16 },
-  { step: "意图澄清", x: 140, y: 108 },
-  { step: "能力引导", x: 650, y: 108 },
-  { step: "礼貌拒答", x: 650, y: 172 },
-  { step: "抽取关键词", x: 410, y: 112 },
-  { step: "召回字段信息", x: 150, y: 204 },
-  { step: "召回指标信息", x: 410, y: 204 },
-  { step: "召回字段取值", x: 670, y: 204 },
-  { step: "合并召回信息", x: 410, y: 304 },
-  { step: "过滤指标信息", x: 290, y: 404 },
-  { step: "过滤表信息", x: 530, y: 404 },
-  { step: "核查数据边界", x: 410, y: 504, w: 176 },
-  { step: "添加额外上下文", x: 410, y: 604, w: 176 },
-  { step: "生成SQL", x: 410, y: 704 },
-  { step: "校验SQL", x: 410, y: 804 },
-  { step: "校正SQL", x: 670, y: 804 },
-  { step: "执行SQL", x: 410, y: 896 },
+  { step: "意图识别", x: 430, y: 16, w: 164 },
+  { step: "意图澄清", x: 148, y: 112, w: 164 },
+  { step: "抽取关键词", x: 430, y: 112, w: 176 },
+  { step: "能力引导", x: 712, y: 112, w: 164 },
+  { step: "结果二次解读", x: 148, y: 180, w: 186 },
+  { step: "礼貌拒答", x: 712, y: 180, w: 164 },
+  { step: "召回字段信息", x: 148, y: 276, w: 186 },
+  { step: "召回指标信息", x: 430, y: 276, w: 186 },
+  { step: "召回字段取值", x: 712, y: 276, w: 186 },
+  { step: "合并召回信息", x: 430, y: 368, w: 186 },
+  { step: "过滤指标信息", x: 290, y: 460, w: 186 },
+  { step: "过滤表信息", x: 570, y: 460, w: 176 },
+  { step: "核查数据边界", x: 430, y: 552, w: 186 },
+  { step: "添加额外上下文", x: 430, y: 644, w: 200 },
+  { step: "生成SQL", x: 430, y: 736, w: 164 },
+  { step: "校验SQL", x: 430, y: 828, w: 164 },
+  { step: "校正SQL", x: 700, y: 828, w: 164 },
+  { step: "执行SQL", x: 430, y: 920, w: 164 },
+  { step: "解析查询口径", x: 430, y: 1012, w: 186 },
+  { step: "生成业务结论", x: 430, y: 1104, w: 186 },
 ];
 
-const connectors = [
-  "M410 56 L410 106",
-  "M332 36 L140 36 L140 102",
-  "M488 36 L650 36 L650 102",
-  "M488 42 L575 42 L575 192 L572 192",
-  "M410 152 L410 176 L150 176 L150 198",
-  "M410 152 L410 198",
-  "M410 152 L410 176 L670 176 L670 198",
-  "M150 244 L150 270 L410 270 L410 298",
-  "M410 244 L410 298",
-  "M670 244 L670 270 L410 270 L410 298",
-  "M410 344 L410 370 L290 370 L290 398",
-  "M410 344 L410 370 L530 370 L530 398",
-  "M290 444 L290 470 L410 470 L410 498",
-  "M530 444 L530 470 L410 470 L410 498",
-  "M410 544 L410 598",
-  "M410 644 L410 698",
-  "M410 744 L410 798",
-  "M410 844 L410 890",
-  "M488 824 L586 824",
-  "M670 844 L670 870 L410 870 L410 890",
+const connectors: FlowConnector[] = [
+  { d: "M430 56 L430 110" },
+  { d: "M348 30 L148 30 L148 110" },
+  { d: "M376 56 L376 76 L286 76 L286 200 L243 200" },
+  { d: "M512 36 L712 36 L712 110" },
+  { d: "M484 56 L484 76 L574 76 L574 200 L628 200" },
+  { d: "M430 152 L430 248 L148 248 L148 274" },
+  { d: "M430 152 L430 274" },
+  { d: "M430 152 L430 248 L712 248 L712 274" },
+  { d: "M148 316 L148 342 L430 342 L430 366" },
+  { d: "M430 316 L430 366" },
+  { d: "M712 316 L712 342 L430 342 L430 366" },
+  { d: "M430 408 L430 434 L290 434 L290 458" },
+  { d: "M430 408 L430 434 L570 434 L570 458" },
+  { d: "M290 500 L290 526 L430 526 L430 550" },
+  { d: "M570 500 L570 526 L430 526 L430 550" },
+  { d: "M430 592 L430 642" },
+  { d: "M430 684 L430 734" },
+  { d: "M430 776 L430 826" },
+  { d: "M512 848 L616 848" },
+  { d: "M430 868 L430 918" },
+  { d: "M430 960 L430 1010" },
+  { d: "M430 1052 L430 1102" },
+  { d: "M204 112 L204 48 L346 48", dashed: true },
+  { d: "M337 572 L26 572 L26 132 L64 132", dashed: true },
+  { d: "M523 572 L834 572 L834 200 L796 200", dashed: true },
+  { d: "M700 828 L700 798 L472 798 L472 826", dashed: true },
 ];
 
 const branchLabels = [
-  { text: "澄清", x: 220, y: 28 },
-  { text: "直答/拒答", x: 545, y: 28 },
-  { text: "有误", x: 530, y: 816 },
-  { text: "无误", x: 366, y: 878 },
+  { text: "澄清", x: 236, y: 24 },
+  { text: "补充后重判", x: 214, y: 44 },
+  { text: "追问解读", x: 294, y: 194 },
+  { text: "直答", x: 604, y: 30 },
+  { text: "拒答", x: 542, y: 194 },
+  { text: "缺口径澄清", x: 148, y: 566 },
+  { text: "数据不足拒答", x: 632, y: 566 },
+  { text: "充分", x: 438, y: 622 },
+  { text: "有误", x: 552, y: 841 },
+  { text: "重校", x: 576, y: 792 },
+  { text: "无误", x: 438, y: 898 },
 ];
 
 function getStatusMap(steps: StepState[]) {
@@ -100,10 +122,11 @@ function FlowNodeCard({ node, state }: { node: FlowNode; state?: StepState }) {
     <div
       className="absolute -translate-x-1/2"
       style={{ left: node.x, top: node.y, width }}
+      title={node.step}
     >
       <div
         className={cn(
-          "flex h-10 items-center gap-2 border px-2.5 text-sm font-semibold shadow-line transition",
+          "flex h-10 items-center gap-1.5 border px-2 text-[13px] font-semibold shadow-line transition",
           status === "pending" && "border-ink/10 bg-white/55 text-ink/45",
           status === "running" && "border-brass/45 bg-brass/15 text-ink",
           status === "success" && "border-moss/25 bg-moss/10 text-ink",
@@ -112,7 +135,7 @@ function FlowNodeCard({ node, state }: { node: FlowNode; state?: StepState }) {
       >
         <span
           className={cn(
-            "grid h-6 w-6 shrink-0 place-items-center rounded-full",
+            "grid h-5 w-5 shrink-0 place-items-center rounded-full",
             status === "pending" && "bg-ink/5 text-ink/35",
             status === "running" && "bg-brass/20 text-brass",
             status === "success" && "bg-moss/15 text-moss",
@@ -121,7 +144,7 @@ function FlowNodeCard({ node, state }: { node: FlowNode; state?: StepState }) {
         >
           <NodeIcon status={status} />
         </span>
-        <span className="min-w-0 flex-1 truncate">{node.step}</span>
+        <span className="min-w-0 flex-1 whitespace-nowrap">{node.step}</span>
         {durationLabel && (
           <span className="shrink-0 font-mono text-[11px] font-normal text-ink/55">
             {durationLabel}
@@ -133,65 +156,97 @@ function FlowNodeCard({ node, state }: { node: FlowNode; state?: StepState }) {
 }
 
 export function StepRail({ steps = [] }: { steps?: StepState[] }) {
+  const [expanded, setExpanded] = useState(true);
+  const rawId = useId().replace(/:/g, "");
+  const solidMarkerId = `flow-arrow-${rawId}`;
+  const dashedMarkerId = `flow-arrow-dashed-${rawId}`;
+
   if (steps.length === 0) return null;
 
   const statusMap = getStatusMap(steps);
 
   return (
     <section className="mt-4 border border-ink/10 bg-white/40 px-3 py-4 shadow-line">
-      <div className="mb-3 flex items-center justify-between gap-3 px-1">
+      <div className="flex items-center justify-between gap-3 px-1">
         <div className="text-sm font-semibold text-ink">执行流程</div>
-        <div className="text-xs text-ink/45">LangGraph</div>
-      </div>
-
-      <div className="overflow-x-auto">
-        <div className="relative mx-auto h-[950px] w-[820px]">
-          <svg
-            className="pointer-events-none absolute inset-0 h-full w-full"
-            viewBox="0 0 820 950"
-            fill="none"
-            aria-hidden="true"
+        <div className="flex items-center gap-3 text-xs text-ink/45">
+          <span>已执行 {steps.length} 步 · LangGraph</span>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 border border-ink/10 bg-white/60 px-2 py-0.5 text-ink/65 transition hover:border-ink/25 hover:text-ink"
           >
-            <defs>
-              <marker
-                id="flow-arrow"
-                markerHeight="8"
-                markerWidth="8"
-                orient="auto"
-                refX="6"
-                refY="4"
-              >
-                <path d="M0 0 L8 4 L0 8 Z" fill="rgba(32,32,29,0.58)" />
-              </marker>
-            </defs>
-            {connectors.map((path) => (
-              <path
-                key={path}
-                d={path}
-                stroke="rgba(32,32,29,0.5)"
-                strokeWidth="1.5"
-                markerEnd="url(#flow-arrow)"
-              />
-            ))}
-            {branchLabels.map((label) => (
-              <text
-                key={label.text}
-                x={label.x}
-                y={label.y}
-                fill="rgba(32,32,29,0.62)"
-                fontSize="12"
-                fontWeight="600"
-              >
-                {label.text}
-              </text>
-            ))}
-          </svg>
-
-          {nodes.map((node) => (
-            <FlowNodeCard key={node.step} node={node} state={statusMap[node.step]} />
-          ))}
+            <span>{expanded ? "收起" : "展开"}</span>
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
+
+      {expanded && (
+        <div className="mt-3 overflow-x-auto">
+          <div className="relative mx-auto h-[1164px] w-[860px]">
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              viewBox="0 0 860 1164"
+              fill="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <marker
+                  id={solidMarkerId}
+                  markerHeight="7"
+                  markerWidth="7"
+                  orient="auto"
+                  refX="6"
+                  refY="3.5"
+                >
+                  <path d="M0 0 L7 3.5 L0 7 Z" fill="rgba(32,32,29,0.58)" />
+                </marker>
+                <marker
+                  id={dashedMarkerId}
+                  markerHeight="7"
+                  markerWidth="7"
+                  orient="auto"
+                  refX="6"
+                  refY="3.5"
+                >
+                  <path d="M0 0 L7 3.5 L0 7 Z" fill="rgba(32,32,29,0.42)" />
+                </marker>
+              </defs>
+              {connectors.map((connector) => (
+                <path
+                  key={connector.d}
+                  d={connector.d}
+                  stroke={connector.dashed ? "rgba(32,32,29,0.34)" : "rgba(32,32,29,0.5)"}
+                  strokeWidth={connector.dashed ? "1.4" : "1.5"}
+                  strokeDasharray={connector.dashed ? "4 4" : undefined}
+                  markerEnd={`url(#${connector.dashed ? dashedMarkerId : solidMarkerId})`}
+                />
+              ))}
+              {branchLabels.map((label) => (
+                <text
+                  key={label.text}
+                  x={label.x}
+                  y={label.y}
+                  fill="rgba(32,32,29,0.62)"
+                  fontSize="12"
+                  fontWeight="600"
+                >
+                  {label.text}
+                </text>
+              ))}
+            </svg>
+
+            {nodes.map((node) => (
+              <FlowNodeCard key={node.step} node={node} state={statusMap[node.step]} />
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

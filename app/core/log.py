@@ -75,7 +75,9 @@ def configure_logging(
     level: str | None = None,
 ) -> int:
     """动态添加一个文件日志 sink 并返回 sink_id（主要用于测试或自定义日志路径）"""
-    target = Path(file_path) if file_path else Path(app_config.logging.file.path) / "app.log"
+    target = (
+        Path(file_path) if file_path else Path(app_config.logging.file.path) / "app.log"
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     fmt = (file_format or app_config.logging.file.format or "jsonl").lower()
     lvl = level or app_config.logging.file.level
@@ -97,7 +99,9 @@ logger = logger.patch(inject_trace_context)
 if app_config.logging.console.enable:
     if (app_config.logging.console.format or "text").lower() == "jsonl":
         logger.add(
-            lambda msg: print(_serialize_jsonl(msg.record), file=sys.stdout, flush=True),
+            lambda msg: print(
+                _serialize_jsonl(msg.record), file=sys.stdout, flush=True
+            ),
             level=app_config.logging.console.level,
         )
     else:

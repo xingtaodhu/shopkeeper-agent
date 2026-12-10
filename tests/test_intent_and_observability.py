@@ -269,17 +269,25 @@ class FakeDWRepository:
     """数仓仓储测试替身"""
 
     def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
-        self.rows = rows if rows is not None else [{"region_name": "华北", "total_sales": 12800.0}]
+        self.rows = (
+            rows
+            if rows is not None
+            else [{"region_name": "华北", "total_sales": 12800.0}]
+        )
         self.validated_sqls: list[str] = []
         self.executed_sqls: list[str] = []
 
     async def get_db_info(self) -> dict[str, str]:
         return {"dialect": "mysql", "version": "8.0.40"}
 
-    async def validate(
-        self, sql: str, allowed_tables: set[str] | None = None
-    ) -> str:
-        clean_sql = sql.strip().removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
+    async def validate(self, sql: str, allowed_tables: set[str] | None = None) -> str:
+        clean_sql = (
+            sql.strip()
+            .removeprefix("```sql")
+            .removeprefix("```")
+            .removesuffix("```")
+            .strip()
+        )
         self.validated_sqls.append(clean_sql)
         return clean_sql
 
@@ -344,9 +352,7 @@ def parse_sse_events(body: str) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     for chunk in body.split("\n\n"):
         lines = [
-            line[5:].lstrip()
-            for line in chunk.split("\n")
-            if line.startswith("data:")
+            line[5:].lstrip() for line in chunk.split("\n") if line.startswith("data:")
         ]
         if not lines:
             continue
@@ -416,7 +422,10 @@ async def test_out_of_scope_chitchat_is_rejected_without_retrieval():
                         "intent": "out_of_scope",
                         "reason": "out_of_scope",
                         "message": "抱歉，我是电商数据分析助手，暂不支持讲笑话等闲聊请求。",
-                        "suggestions": ["统计华北地区的销售总额", "查询各商品品类的销量和销售额"],
+                        "suggestions": [
+                            "统计华北地区的销售总额",
+                            "查询各商品品类的销量和销售额",
+                        ],
                     },
                     ensure_ascii=False,
                 ),
@@ -644,7 +653,11 @@ async def test_clarification_exhausted_after_max_rounds_terminates_politely():
         # 第 1 次回复仍模糊 -> 第 2 轮澄清
         r2 = await client.post(
             "/api/query",
-            json={"query": "随便", "thread_id": thread_id, "is_clarification_reply": True},
+            json={
+                "query": "随便",
+                "thread_id": thread_id,
+                "is_clarification_reply": True,
+            },
         )
         c2 = [e for e in parse_sse_events(r2.text) if e.get("type") == "clarify"][0]
         assert c2["round"] == 2
@@ -652,7 +665,11 @@ async def test_clarification_exhausted_after_max_rounds_terminates_politely():
         # 第 2 次回复仍模糊 -> 超过上限 2 轮，礼貌终止
         r3 = await client.post(
             "/api/query",
-            json={"query": "还是随便", "thread_id": thread_id, "is_clarification_reply": True},
+            json={
+                "query": "还是随便",
+                "thread_id": thread_id,
+                "is_clarification_reply": True,
+            },
         )
         events3 = parse_sse_events(r3.text)
         reject_events = [e for e in events3 if e.get("type") == "reject"]
@@ -719,7 +736,9 @@ async def test_missing_data_in_warehouse_is_rejected_after_filtering():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        resp = await client.post("/api/query", json={"query": "统计上个月各品类的退货率"})
+        resp = await client.post(
+            "/api/query", json={"query": "统计上个月各品类的退货率"}
+        )
 
     assert resp.status_code == 200
     events = parse_sse_events(resp.text)
@@ -857,7 +876,9 @@ async def test_request_id_header_context_isolation_and_trace_event():
 
     events1 = parse_sse_events(r1.text)
     progress_done = [
-        e for e in events1 if e.get("type") == "progress" and e.get("status") == "success"
+        e
+        for e in events1
+        if e.get("type") == "progress" and e.get("status") == "success"
     ]
     assert progress_done and all("duration_ms" in e for e in progress_done)
 
@@ -946,6 +967,9 @@ class InMemoryObservabilitySink:
     def is_enabled(self) -> bool:
         return True
 
+    def get_langfuse_client(self) -> Any | None:
+        return None
+
     def build_trace_url(self, trace_id: str) -> str | None:
         return f"https://langfuse.local/trace/{trace_id}"
 
@@ -954,6 +978,7 @@ class InMemoryObservabilitySink:
         *,
         trace_id: str,
         session_id: str,
+        user_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         tags: list[str] | None = None,
     ) -> Any | None:
@@ -963,6 +988,7 @@ class InMemoryObservabilitySink:
             {
                 "trace_id": trace_id,
                 "session_id": session_id,
+                "user_id": user_id,
                 "metadata": metadata or {},
                 "tags": tags or [],
             }
@@ -1232,11 +1258,6 @@ async def test_sqlite_checkpointer_resumes_clarification_across_graph_instances(
     assert res[0]["data"] == [{"gmv": 5432.1}]
 
 
-
-
-
-
-
 @pytest.mark.asyncio
 async def test_chat_or_help_returns_capability_guidance_with_dynamic_metadata():
     fake_llm = ScriptedFakeLLM(
@@ -1247,7 +1268,10 @@ async def test_chat_or_help_returns_capability_guidance_with_dynamic_metadata():
                     {
                         "intent": "chat_or_help",
                         "message": "你好！我可以帮你查询订单、商品、地区等维度的销售额（GMV）、客单价（AOV）和销量。",
-                        "suggestions": ["统计华北地区的销售总额", "查询各商品品类的销量和销售额"],
+                        "suggestions": [
+                            "统计华北地区的销售总额",
+                            "查询各商品品类的销量和销售额",
+                        ],
                     },
                     ensure_ascii=False,
                 ),
@@ -1265,10 +1289,11 @@ async def test_chat_or_help_returns_capability_guidance_with_dynamic_metadata():
     events = parse_sse_events(resp.text)
     answer_events = [e for e in events if e.get("type") == "answer"]
     assert len(answer_events) == 1
-    assert "GMV" in answer_events[0]["message"] or "销售额" in answer_events[0]["message"]
+    assert (
+        "GMV" in answer_events[0]["message"] or "销售额" in answer_events[0]["message"]
+    )
     assert len(answer_events[0]["suggestions"]) >= 1
     # 确认注入给意图识别 LLM 的能力摘要来自元数据库
     assert any("fact_order" in call and "GMV" in call for call in fake_llm.calls)
     assert deps["col_repo"].search_calls == 0
     assert deps["dw_repo"].executed_sqls == []
-

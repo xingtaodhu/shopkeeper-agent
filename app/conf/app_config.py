@@ -69,6 +69,9 @@ class EmbeddingConfig:
     model: str
     api_key: str
     base_url: str
+    batch_size: int = 16
+    max_concurrency: int = 8
+    timeout_sec: float = 15.0
 
 
 @dataclass
@@ -81,12 +84,49 @@ class ESConfig:
 
 
 @dataclass
+class LLMTimeoutConfig:
+    """大模型分档单次调用超时配置"""
+
+    fast: float = 15.0
+    strong: float = 35.0
+
+
+@dataclass
+class CircuitBreakerConfig:
+    """大模型熔断器配置"""
+
+    failure_threshold: int = 5
+    recovery_timeout_sec: float = 30.0
+
+
+@dataclass
+class LLMProviderConfig:
+    """单个大模型提供商配置"""
+
+    name: str = "primary"
+    enabled: bool = True
+    base_url: str = ""
+    api_key: str = ""
+    fast_model: str = "deepseek-chat"
+    strong_model: str = "deepseek-chat"
+    timeout_sec: LLMTimeoutConfig = field(default_factory=LLMTimeoutConfig)
+    max_retries: int = 2
+    structured_output_mode: str | None = None
+    circuit_breaker: CircuitBreakerConfig = field(default_factory=CircuitBreakerConfig)
+
+
+@dataclass
 class LLMConfig:
     """大模型调用配置"""
 
     model_name: str
     api_key: str
     base_url: str
+    default_tier: str = "fast"
+    max_concurrency: int = 12
+    request_deadline_sec: float = 90.0
+    structured_output_mode: str = "json_mode"
+    providers: list[LLMProviderConfig] = field(default_factory=list)
 
 
 @dataclass
@@ -130,6 +170,10 @@ class LangfuseConfig:
     secret_key: str = ""
     sample_rate: float = 1.0
     trace_url_base: str = ""
+    prompt_management_enabled: bool = True
+    prompt_label: str = "production"
+    prompt_cache_ttl_seconds: int = 60
+    prompt_auto_sync: bool = True
 
 
 @dataclass

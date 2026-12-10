@@ -15,10 +15,13 @@ from langgraph.graph import StateGraph
 from app.agent.checkpointer import create_checkpointer
 from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import add_extra_context
+from app.agent.nodes.analyze_previous_result import analyze_previous_result
 from app.agent.nodes.check_data_sufficiency import check_data_sufficiency
 from app.agent.nodes.clarify_intent import clarify_intent
 from app.agent.nodes.correct_sql import correct_sql
+from app.agent.nodes.explain_and_summarize import explain_and_summarize
 from app.agent.nodes.extract_keywords import extract_keywords
+from app.agent.nodes.extract_sql_facts import extract_sql_facts_node
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
@@ -47,6 +50,8 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 
 def _route_after_intent(state: DataAgentState) -> str:
     intent = state.get("intent", "data_query")
+    if intent == "analyze_previous":
+        return "analyze_previous_result"
     if intent == "clarify":
         return "clarify_intent"
     if intent == "chat_or_help":
@@ -71,6 +76,7 @@ def build_graph(checkpointer=None):
     builder = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
     builder.add_node("recognize_intent", recognize_intent)
+    builder.add_node("analyze_previous_result", analyze_previous_result)
     builder.add_node("clarify_intent", clarify_intent)
     builder.add_node("handle_answer", handle_answer)
     builder.add_node("handle_reject", handle_reject)
@@ -87,6 +93,8 @@ def build_graph(checkpointer=None):
     builder.add_node("validate_sql", validate_sql)
     builder.add_node("correct_sql", correct_sql)
     builder.add_node("run_sql", run_sql)
+    builder.add_node("extract_sql_facts", extract_sql_facts_node)
+    builder.add_node("explain_and_summarize", explain_and_summarize)
 
     builder.add_edge(START, "recognize_intent")
     builder.add_conditional_edges(
@@ -94,11 +102,13 @@ def build_graph(checkpointer=None):
         path=_route_after_intent,
         path_map={
             "extract_keywords": "extract_keywords",
+            "analyze_previous_result": "analyze_previous_result",
             "clarify_intent": "clarify_intent",
             "handle_answer": "handle_answer",
             "handle_reject": "handle_reject",
         },
     )
+    builder.add_edge("analyze_previous_result", END)
     builder.add_edge("clarify_intent", "recognize_intent")
     builder.add_edge("handle_answer", END)
     builder.add_edge("handle_reject", END)
@@ -139,7 +149,9 @@ def build_graph(checkpointer=None):
         path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
     )
     builder.add_edge("correct_sql", "validate_sql")
-    builder.add_edge("run_sql", END)
+    builder.add_edge("run_sql", "extract_sql_facts")
+    builder.add_edge("extract_sql_facts", "explain_and_summarize")
+    builder.add_edge("explain_and_summarize", END)
 
     return builder.compile(checkpointer=checkpointer)
 

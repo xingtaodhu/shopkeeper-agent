@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   UserRound,
@@ -16,8 +17,10 @@ import {
 import { useState } from "react";
 import { cn, formatTime, toClipboardText } from "../lib/format";
 import type { ChatMessage } from "../types/agent";
+import { LogicCard } from "./LogicCard";
 import { ResultTable } from "./ResultTable";
 import { StepRail } from "./StepRail";
+import { WarningBanner } from "./WarningBanner";
 
 type MessageBubbleProps = {
   message: ChatMessage;
@@ -25,6 +28,7 @@ type MessageBubbleProps = {
   isStreaming?: boolean;
   onSelectClarificationOption?: (threadId: string, option: string) => void;
   onUseSuggestion?: (suggestion: string) => void;
+  onRetry?: () => void;
   onSubmitFeedback?: (messageId: string, score: 0 | 1, comment?: string) => Promise<void>;
 };
 
@@ -34,6 +38,7 @@ export function MessageBubble({
   isStreaming = false,
   onSelectClarificationOption,
   onUseSuggestion,
+  onRetry,
   onSubmitFeedback,
 }: MessageBubbleProps) {
   const isUser = message.role === "user";
@@ -42,8 +47,27 @@ export function MessageBubble({
   const [dislikeReason, setDislikeReason] = useState("");
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
+  const hasDataResult =
+    !isUser && (message.result !== undefined || Boolean(message.logicCard));
+  const isSummarizing =
+    !isUser &&
+    message.status === "streaming" &&
+    Boolean(
+      message.steps?.some(
+        (s) => s.step === "生成业务结论" && s.status === "running",
+      ),
+    );
+  const showSummaryCard =
+    hasDataResult && (Boolean(message.summaryText) || isSummarizing);
+  const topText =
+    !isUser && !hasDataResult && message.summaryText
+      ? message.summaryText
+      : message.content;
+
   const copy = async () => {
-    const text = message.result ? toClipboardText(message.result) : message.content;
+    const text = message.result
+      ? toClipboardText(message.result)
+      : message.summaryText || message.content;
     await navigator.clipboard.writeText(text);
   };
 
@@ -72,7 +96,12 @@ export function MessageBubble({
         </div>
       )}
 
-      <div className={cn("max-w-[920px] flex-1", isUser && "flex max-w-[760px] justify-end")}>
+      <div
+        className={cn(
+          "min-w-0 max-w-[920px] flex-1",
+          isUser && "flex max-w-[760px] justify-end",
+        )}
+      >
         <div
           className={cn(
             "relative border px-5 py-4 shadow-line",
@@ -82,7 +111,7 @@ export function MessageBubble({
           )}
         >
           <div className="flex items-start justify-between gap-3">
-            <p className="whitespace-pre-wrap text-[15px] leading-7">{message.content}</p>
+            <p className="whitespace-pre-wrap text-[15px] leading-7">{topText}</p>
             {!isUser && message.status !== "streaming" && (
               <button
                 type="button"
@@ -146,14 +175,52 @@ export function MessageBubble({
             </div>
           )}
 
+          {!isUser && message.statusNotice && message.status === "streaming" && (
+            <div className="mt-3 border border-brass/35 bg-brass/10 px-3 py-2 text-xs text-ink/80">
+              {message.statusNotice}
+            </div>
+          )}
+
           {message.error && (
-            <div className="mt-3 border border-tomato/30 bg-tomato/10 px-3 py-2 text-sm text-tomato">
-              {message.error}
+            <div className="mt-3 flex items-center justify-between gap-3 border border-tomato/30 bg-tomato/10 px-3 py-2 text-sm text-tomato">
+              <span>{message.error}</span>
+              {onRetry && !isStreaming && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="shrink-0 border border-tomato/40 bg-white/80 px-2.5 py-1 text-xs font-medium text-tomato transition hover:bg-white"
+                >
+                  重试
+                </button>
+              )}
             </div>
           )}
 
           {!isUser && <StepRail steps={message.steps} />}
-          {!isUser && message.result !== undefined && <ResultTable data={message.result} />}
+          {showSummaryCard && (
+            <section
+              aria-label="业务结论"
+              className="mt-4 border border-moss/30 bg-moss/5 px-4 py-3 text-ink"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Sparkles className="h-3.5 w-3.5 text-moss" aria-hidden="true" />
+                  业务结论
+                </span>
+                {isSummarizing && (
+                  <span className="text-[11px] text-brass">生成中…</span>
+                )}
+              </div>
+              <p className="whitespace-pre-wrap text-[14px] leading-6 text-ink/90">
+                {message.summaryText || "正在结合查询口径与数据结果生成业务结论..."}
+              </p>
+            </section>
+          )}
+          {!isUser && <WarningBanner warnings={message.warnings} />}
+          {!isUser && message.logicCard && <LogicCard card={message.logicCard} />}
+          {!isUser && message.result !== undefined && (
+            <ResultTable data={message.result} columnMeta={message.columnMeta} />
+          )}
 
           {!isUser && message.trace && (
             <div className="mt-4 border border-ink/10 bg-white/45 px-3 py-2 text-xs">
@@ -184,6 +251,12 @@ export function MessageBubble({
                     <div className="truncate font-mono">
                       trace_id: {message.trace.trace_id}
                     </div>
+                    {message.trace.degraded_nodes &&
+                      message.trace.degraded_nodes.length > 0 && (
+                        <div className="text-brass sm:col-span-2">
+                          降级节点：{message.trace.degraded_nodes.join("、")}
+                        </div>
+                      )}
                   </div>
                   {message.trace.sql && (
                     <div>

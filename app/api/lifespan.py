@@ -6,6 +6,7 @@ FastAPI 应用生命周期管理
 重复初始化。
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -17,6 +18,10 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.conf.app_config import app_config
+from app.core.log import logger
+from app.core.observability import get_default_observability_sink
+from app.prompt.prompt_loader import sync_local_prompts_to_langfuse
 
 
 @asynccontextmanager
@@ -29,6 +34,24 @@ async def lifespan(app: FastAPI):
     es_client_manager.init()
     meta_mysql_client_manager.init()
     dw_mysql_client_manager.init()
+
+    # 若开启 Langfuse Prompt Management 自动同步，启动时后台幂等补齐（失败静默降级不阻塞启动）
+    lf_cfg = app_config.observability.langfuse
+    if (
+        lf_cfg.enabled
+        and lf_cfg.prompt_management_enabled
+        and lf_cfg.prompt_auto_sync
+        and get_default_observability_sink().is_enabled()
+    ):
+        try:
+            summary = await asyncio.to_thread(sync_local_prompts_to_langfuse)
+            logger.info(
+                "Langfuse Prompt 自动同步完成: "
+                f"updated={len(summary['created_or_updated'])}, "
+                f"skipped={len(summary['skipped'])}, failed={len(summary['failed'])}"
+            )
+        except Exception as exc:
+            logger.warning(f"启动时同步 Prompt 到 Langfuse 失败（已静默降级）: {exc}")
 
     # yield 之前是启动逻辑，yield 之后是关闭逻辑；中间阶段由 FastAPI 正常处理请求
     yield

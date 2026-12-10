@@ -11,6 +11,8 @@ request_id_ctx_var: ContextVar[str] = ContextVar("request_id", default="-")
 trace_id_ctx_var: ContextVar[str] = ContextVar("trace_id", default="-")
 thread_id_ctx_var: ContextVar[str] = ContextVar("thread_id", default="-")
 node_ctx_var: ContextVar[str] = ContextVar("node", default="-")
+user_id_ctx_var: ContextVar[str] = ContextVar("user_id", default="-")
+active_prompt_ctx_var: ContextVar[Any] = ContextVar("active_prompt", default=None)
 
 
 def truncate_text(text: Any, max_length: int = 1000) -> str:
