@@ -33,7 +33,7 @@ import {
   type QueryRequest,
 } from "./lib/agentApi";
 import { applyAgentEvent, hydrateMessagesFromTurns } from "./lib/agentReducer";
-import { cn } from "./lib/format";
+import { cn, summarizeResult } from "./lib/format";
 import type {
   AgentEvent,
   ChatMessage,
@@ -211,7 +211,14 @@ export default function App() {
       setMessages((current) =>
         current.map((message) =>
           message.id === assistantId && message.status === "streaming"
-            ? { ...message, status: "done", content: "流程已结束，后端未返回查询结果。" }
+            ? {
+                ...message,
+                status: "done",
+                content:
+                  message.result !== undefined
+                    ? summarizeResult(message.result)
+                    : message.summaryText || "流程已结束，后端未返回查询结果。",
+              }
             : message,
         ),
       );

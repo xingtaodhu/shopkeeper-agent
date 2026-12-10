@@ -55,10 +55,15 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
   }
 
   if (event.type === "summary_done") {
+    const summary = event.summary.trim();
     return {
       ...message,
       status: "done",
-      summaryText: event.summary,
+      summaryText: summary || undefined,
+      content:
+        message.result !== undefined
+          ? summarizeResult(message.result)
+          : summary || message.content,
     };
   }
 
@@ -114,7 +119,6 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
   if (event.type === "result") {
     return {
       ...message,
-      status: "done",
       content: summarizeResult(event.data),
       result: event.data,
     };
@@ -122,9 +126,15 @@ export function applyAgentEvent(message: ChatMessage, event: AgentEvent): ChatMe
 
   if (event.type === "trace") {
     const { type: _ignored, ...traceInfo } = event;
+    const nextContent =
+      message.result !== undefined && message.content.startsWith("正在执行：")
+        ? summarizeResult(message.result)
+        : message.content;
     return {
       ...message,
+      status: message.status === "streaming" ? "done" : message.status,
       statusNotice: undefined,
+      content: nextContent,
       trace: traceInfo,
     };
   }
@@ -168,6 +178,10 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
         }
       : undefined;
 
+    const hasResultTable =
+      (Array.isArray(preview.rows) && preview.rows.length > 0) ||
+      Boolean(turn.logic_card_json);
+
     let status: ChatMessage["status"] = "done";
     let content = turn.summary_text || preview.message || "";
     if (turn.status === "cancelled") {
@@ -182,7 +196,11 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
       pendingClarification = clarify ?? null;
     } else {
       pendingClarification = null;
-      if (!content && Array.isArray(preview.rows)) {
+      if (hasResultTable) {
+        content = Array.isArray(preview.rows)
+          ? summarizeResult(preview.rows)
+          : preview.message || "查询完成。";
+      } else if (!content && Array.isArray(preview.rows)) {
         content = summarizeResult(preview.rows);
       }
     }
@@ -193,10 +211,6 @@ export function hydrateMessagesFromTurns(turns: ConversationTurnRecord[]): {
       updatedAt: Number.isNaN(ts) ? Date.now() : ts,
       durationMs: s.duration_ms,
     }));
-
-    const hasResultTable =
-      (Array.isArray(preview.rows) && preview.rows.length > 0) ||
-      Boolean(turn.logic_card_json);
 
     messages.push({
       id: `a-${turn.request_id}`,

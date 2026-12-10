@@ -1,0 +1,46 @@
+name: quality-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  l1-gate:
+    name: L1 deterministic gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: uv run --frozen ruff check .
+
+      - name: Format check
+        run: uv run --frozen ruff format --check .
+
+      - name: L1 deterministic tests
+        run: uv run --frozen pytest -q tests/test_l1_gate.py tests/test_sql_security.py
+
+      - name: Offline golden datasets
+        run: >
+          uv run --frozen python -m evals.runner
+          --dataset all
+          --baseline evals/reports/baseline_v1.json
+          --output-dir /tmp/eval-reports

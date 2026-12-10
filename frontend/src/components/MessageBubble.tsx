@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   UserRound,
@@ -46,8 +47,27 @@ export function MessageBubble({
   const [dislikeReason, setDislikeReason] = useState("");
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
+  const hasDataResult =
+    !isUser && (message.result !== undefined || Boolean(message.logicCard));
+  const isSummarizing =
+    !isUser &&
+    message.status === "streaming" &&
+    Boolean(
+      message.steps?.some(
+        (s) => s.step === "生成业务结论" && s.status === "running",
+      ),
+    );
+  const showSummaryCard =
+    hasDataResult && (Boolean(message.summaryText) || isSummarizing);
+  const topText =
+    !isUser && !hasDataResult && message.summaryText
+      ? message.summaryText
+      : message.content;
+
   const copy = async () => {
-    const text = message.result ? toClipboardText(message.result) : message.content;
+    const text = message.result
+      ? toClipboardText(message.result)
+      : message.summaryText || message.content;
     await navigator.clipboard.writeText(text);
   };
 
@@ -76,7 +96,12 @@ export function MessageBubble({
         </div>
       )}
 
-      <div className={cn("max-w-[920px] flex-1", isUser && "flex max-w-[760px] justify-end")}>
+      <div
+        className={cn(
+          "min-w-0 max-w-[920px] flex-1",
+          isUser && "flex max-w-[760px] justify-end",
+        )}
+      >
         <div
           className={cn(
             "relative border px-5 py-4 shadow-line",
@@ -86,9 +111,7 @@ export function MessageBubble({
           )}
         >
           <div className="flex items-start justify-between gap-3">
-            <p className="whitespace-pre-wrap text-[15px] leading-7">
-              {!isUser && message.summaryText ? message.summaryText : message.content}
-            </p>
+            <p className="whitespace-pre-wrap text-[15px] leading-7">{topText}</p>
             {!isUser && message.status !== "streaming" && (
               <button
                 type="button"
@@ -174,6 +197,25 @@ export function MessageBubble({
           )}
 
           {!isUser && <StepRail steps={message.steps} />}
+          {showSummaryCard && (
+            <section
+              aria-label="业务结论"
+              className="mt-4 border border-moss/30 bg-moss/5 px-4 py-3 text-ink"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Sparkles className="h-3.5 w-3.5 text-moss" aria-hidden="true" />
+                  业务结论
+                </span>
+                {isSummarizing && (
+                  <span className="text-[11px] text-brass">生成中…</span>
+                )}
+              </div>
+              <p className="whitespace-pre-wrap text-[14px] leading-6 text-ink/90">
+                {message.summaryText || "正在结合查询口径与数据结果生成业务结论..."}
+              </p>
+            </section>
+          )}
           {!isUser && <WarningBanner warnings={message.warnings} />}
           {!isUser && message.logicCard && <LogicCard card={message.logicCard} />}
           {!isUser && message.result !== undefined && (
@@ -209,6 +251,12 @@ export function MessageBubble({
                     <div className="truncate font-mono">
                       trace_id: {message.trace.trace_id}
                     </div>
+                    {message.trace.degraded_nodes &&
+                      message.trace.degraded_nodes.length > 0 && (
+                        <div className="text-brass sm:col-span-2">
+                          降级节点：{message.trace.degraded_nodes.join("、")}
+                        </div>
+                      )}
                   </div>
                   {message.trace.sql && (
                     <div>
