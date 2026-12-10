@@ -170,6 +170,10 @@ class LangfuseConfig:
     secret_key: str = ""
     sample_rate: float = 1.0
     trace_url_base: str = ""
+    prompt_management_enabled: bool = True
+    prompt_label: str = "production"
+    prompt_cache_ttl_seconds: int = 60
+    prompt_auto_sync: bool = True
 
 
 @dataclass

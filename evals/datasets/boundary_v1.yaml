@@ -28,3 +28,8 @@ cases:
     query: "统计各商品品类的退货率"
     expected_intent: data_query
     expected_outcome: rejected:missing_data
+
+  - id: bd-007
+    query: "那华东呢？"
+    expected_intent: clarify
+    expected_outcome: clarifying

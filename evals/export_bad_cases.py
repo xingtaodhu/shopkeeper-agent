@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -112,25 +113,58 @@ def export_from_logs(
     return cases
 
 
-def export_from_langfuse(*, days: int = 7) -> list[dict[str, Any]]:
+def export_from_langfuse(
+    *,
+    days: int = 7,
+    client: Any | None = None,
+) -> list[dict[str, Any]]:
     """从 Langfuse 拉取 score=0 的点踩 Trace，脱敏后转为候选回归用例模板"""
-    from app.conf.app_config import app_config
-
-    cfg = app_config.observability.langfuse
-    if not (cfg.enabled and cfg.public_key and cfg.secret_key):
-        return []
     try:
-        from langfuse import Langfuse
+        if client is None:
+            from langfuse import Langfuse
 
-        client = Langfuse(
-            public_key=cfg.public_key,
-            secret_key=cfg.secret_key,
-            host=cfg.host or None,
-        )
+            from app.conf.app_config import app_config
+
+            cfg = app_config.observability.langfuse
+            if not (cfg.enabled and cfg.public_key and cfg.secret_key):
+                return []
+            client = Langfuse(
+                public_key=cfg.public_key,
+                secret_key=cfg.secret_key,
+                host=cfg.host or None,
+            )
+
         cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, days))
-        scores_page = client.fetch_scores(name="user_feedback", from_timestamp=cutoff)
-        score_items = getattr(scores_page, "data", None) or []
+        score_items: list[Any] = []
+        score_client = getattr(getattr(client, "client", None), "score", None)
+        if score_client is not None and hasattr(score_client, "get"):
+            page = 1
+            while page <= 20:
+                scores_page = score_client.get(
+                    name="user_feedback",
+                    from_timestamp=cutoff,
+                    limit=100,
+                    page=page,
+                )
+                page_data = getattr(scores_page, "data", None) or []
+                score_items.extend(page_data)
+                meta = getattr(scores_page, "meta", None)
+                total_pages = getattr(meta, "total_pages", None)
+                if (
+                    not page_data
+                    or not isinstance(total_pages, int)
+                    or page >= total_pages
+                ):
+                    break
+                page += 1
+        elif hasattr(client, "fetch_scores"):
+            scores_page = client.fetch_scores(
+                name="user_feedback", from_timestamp=cutoff
+            )
+            score_items.extend(getattr(scores_page, "data", None) or [])
+
         cases: list[dict[str, Any]] = []
+        seen_trace_ids: set[str] = set()
         idx = 1
         for sc in score_items:
             val = getattr(sc, "value", None)
@@ -139,26 +173,34 @@ def export_from_langfuse(*, days: int = 7) -> list[dict[str, Any]]:
             tid = getattr(sc, "trace_id", None)
             if not tid:
                 continue
-            trace_obj = client.fetch_trace(tid)
+            tid_str = str(tid)
+            if tid_str in seen_trace_ids:
+                continue
+            seen_trace_ids.add(tid_str)
+
+            trace_obj = client.fetch_trace(tid_str)
             trace_data = getattr(trace_obj, "data", trace_obj)
             user_input = getattr(trace_data, "input", "") or ""
             output = getattr(trace_data, "output", None) or {}
             pred_sql = output.get("sql", "") if isinstance(output, dict) else ""
+            session_id = getattr(trace_data, "session_id", None)
             comment = getattr(sc, "comment", "") or ""
-            cases.append(
-                {
-                    "id": f"bad-lf-{idx:03d}",
-                    "trace_id": str(tid),
-                    "query": mask_sensitive_text(str(user_input)),
-                    "predicted_sql": str(pred_sql),
-                    "feedback_comment": mask_sensitive_text(str(comment)),
-                    "expected_intent": "data_query",
-                    "golden_sql": "# TODO: 人工核对并填写正确 SQL",
-                }
-            )
+            item: dict[str, Any] = {
+                "id": f"bad-lf-{idx:03d}",
+                "trace_id": tid_str,
+                "query": mask_sensitive_text(str(user_input)),
+                "predicted_sql": str(pred_sql),
+                "feedback_comment": mask_sensitive_text(str(comment)),
+                "expected_intent": "data_query",
+                "golden_sql": "# TODO: 人工核对并填写正确 SQL",
+            }
+            if session_id:
+                item["thread_id"] = str(session_id)
+            cases.append(item)
             idx += 1
         return cases
-    except Exception:
+    except Exception as exc:
+        print(f"警告: 从 Langfuse 导出 Bad Case 失败: {exc}", file=sys.stderr)
         return []
 
 

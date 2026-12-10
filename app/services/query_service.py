@@ -26,10 +26,12 @@ from app.agent.state import ConversationTurnSummary, DataAgentState
 from app.conf.app_config import app_config
 from app.core.cancellation import cancellation_registry
 from app.core.context import (
+    active_prompt_ctx_var,
     node_ctx_var,
     request_id_ctx_var,
     thread_id_ctx_var,
     trace_id_ctx_var,
+    user_id_ctx_var,
 )
 from app.core.log import logger
 from app.core.observability import (
@@ -144,6 +146,8 @@ class QueryService:
         trace_token = trace_id_ctx_var.set(active_trace_id)
         thread_token = thread_id_ctx_var.set(active_thread_id)
         node_token = node_ctx_var.set("query_service")
+        user_token = user_id_ctx_var.set(user_id)
+        prompt_token = active_prompt_ctx_var.set(None)
 
         sink: ObservabilitySink = (
             self.observability_sink or get_default_observability_sink()
@@ -152,6 +156,7 @@ class QueryService:
             request_id=active_request_id,
             trace_id=active_trace_id,
             thread_id=active_thread_id,
+            user_id=user_id,
         )
         callbacks: list[Any] = [collector]
         try:
@@ -159,6 +164,7 @@ class QueryService:
                 langfuse_handler = sink.get_langfuse_handler(
                     trace_id=active_trace_id,
                     session_id=active_thread_id,
+                    user_id=user_id,
                     metadata={
                         "query": query,
                         "request_id": active_request_id,
@@ -610,6 +616,8 @@ class QueryService:
                     await asyncio.shield(
                         sink.finalize_trace(collector.build_trace_event(sink=sink))
                     )
+            active_prompt_ctx_var.reset(prompt_token)
+            user_id_ctx_var.reset(user_token)
             node_ctx_var.reset(node_token)
             thread_id_ctx_var.reset(thread_token)
             trace_id_ctx_var.reset(trace_token)

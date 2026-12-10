@@ -967,6 +967,9 @@ class InMemoryObservabilitySink:
     def is_enabled(self) -> bool:
         return True
 
+    def get_langfuse_client(self) -> Any | None:
+        return None
+
     def build_trace_url(self, trace_id: str) -> str | None:
         return f"https://langfuse.local/trace/{trace_id}"
 
@@ -975,6 +978,7 @@ class InMemoryObservabilitySink:
         *,
         trace_id: str,
         session_id: str,
+        user_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         tags: list[str] | None = None,
     ) -> Any | None:
@@ -984,6 +988,7 @@ class InMemoryObservabilitySink:
             {
                 "trace_id": trace_id,
                 "session_id": session_id,
+                "user_id": user_id,
                 "metadata": metadata or {},
                 "tags": tags or [],
             }

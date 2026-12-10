@@ -20,7 +20,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.outputs import LLMResult
 
 from app.conf.app_config import app_config
-from app.core.context import node_ctx_var, truncate_text
+from app.core.context import active_prompt_ctx_var, node_ctx_var, truncate_text
 from app.core.log import logger
 
 
@@ -31,11 +31,14 @@ class ObservabilitySink(Protocol):
 
     def build_trace_url(self, trace_id: str) -> str | None: ...
 
+    def get_langfuse_client(self) -> Any | None: ...
+
     def get_langfuse_handler(
         self,
         *,
         trace_id: str,
         session_id: str,
+        user_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         tags: list[str] | None = None,
     ) -> Any | None: ...
@@ -61,11 +64,15 @@ class NullObservabilitySink:
     def build_trace_url(self, trace_id: str) -> str | None:
         return None
 
+    def get_langfuse_client(self) -> Any | None:
+        return None
+
     def get_langfuse_handler(
         self,
         *,
         trace_id: str,
         session_id: str,
+        user_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         tags: list[str] | None = None,
     ) -> Any | None:
@@ -128,6 +135,13 @@ class _LangfuseBridgeHandler(AsyncCallbackHandler):
         self._trace = trace
         self._runs: dict[str, Any] = {}
 
+    @staticmethod
+    def _get_active_prompt() -> Any | None:
+        prompt_obj = active_prompt_ctx_var.get()
+        if prompt_obj is None or getattr(prompt_obj, "is_fallback", False):
+            return None
+        return prompt_obj
+
     async def on_chat_model_start(
         self,
         serialized: dict[str, Any],
@@ -162,6 +176,7 @@ class _LangfuseBridgeHandler(AsyncCallbackHandler):
                 model=model_name,
                 input=formatted_input,
                 start_time=datetime.now(timezone.utc),
+                prompt=self._get_active_prompt(),
             )
             self._runs[str(run_id)] = gen
         except Exception as exc:
@@ -193,6 +208,7 @@ class _LangfuseBridgeHandler(AsyncCallbackHandler):
                 model=model_name,
                 input=formatted_input,
                 start_time=datetime.now(timezone.utc),
+                prompt=self._get_active_prompt(),
             )
             self._runs[str(run_id)] = gen
         except Exception as exc:
@@ -269,6 +285,11 @@ class LangfuseObservabilitySink:
     def is_enabled(self) -> bool:
         return self._enabled
 
+    def get_langfuse_client(self) -> Any | None:
+        if not self._enabled:
+            return None
+        return self._client
+
     def build_trace_url(self, trace_id: str) -> str | None:
         if not self._enabled:
             return None
@@ -281,6 +302,7 @@ class LangfuseObservabilitySink:
         *,
         trace_id: str,
         session_id: str,
+        user_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         tags: list[str] | None = None,
     ) -> Any | None:
@@ -289,9 +311,11 @@ class LangfuseObservabilitySink:
         try:
             meta = dict(metadata or {})
             user_input = meta.pop("query", None)
+            resolved_user_id = (user_id or "").strip() or None
             trace = self._client.trace(
                 id=trace_id,
                 name="shopkeeper-query",
+                user_id=resolved_user_id,
                 session_id=session_id,
                 input=user_input,
                 metadata=meta,
@@ -361,11 +385,19 @@ class LangfuseObservabilitySink:
 class RequestTraceCollector(AsyncCallbackHandler):
     """本地轻量追踪采集器：统计单次请求的 Token 消耗、LLM 调用次数与节点耗时"""
 
-    def __init__(self, *, request_id: str, trace_id: str, thread_id: str) -> None:
+    def __init__(
+        self,
+        *,
+        request_id: str,
+        trace_id: str,
+        thread_id: str,
+        user_id: str | None = None,
+    ) -> None:
         super().__init__()
         self.request_id = request_id
         self.trace_id = trace_id
         self.thread_id = thread_id
+        self.user_id = user_id
         self.started_at = time.perf_counter()
         self.llm_calls = 0
         self.prompt_tokens = 0
@@ -431,6 +463,7 @@ class RequestTraceCollector(AsyncCallbackHandler):
             "request_id": self.request_id,
             "trace_id": self.trace_id,
             "thread_id": self.thread_id,
+            "user_id": self.user_id,
             "intent": self.intent,
             "sql": self.sql,
             "outcome": self.outcome,

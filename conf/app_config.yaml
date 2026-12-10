@@ -80,7 +80,7 @@ llm:
         recovery_timeout_sec: 30
 
 checkpointer:
-  backend: memory
+  backend: mysql
   sqlite_path: data/checkpoints.sqlite
 
 intent:
@@ -95,6 +95,10 @@ observability:
     secret_key: ${oc.env:LANGFUSE_SECRET_KEY, ""}
     sample_rate: 1.0
     trace_url_base: ${oc.env:LANGFUSE_TRACE_URL_BASE, ""}
+    prompt_management_enabled: true
+    prompt_label: ${oc.env:LANGFUSE_PROMPT_LABEL,production}
+    prompt_cache_ttl_seconds: 60
+    prompt_auto_sync: true
   log_max_text_length: 1000
   redact_sql_results: true
 
